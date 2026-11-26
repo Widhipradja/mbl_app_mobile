@@ -1,4 +1,5 @@
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
     <application
         android:label="Baraka"
         android:name="${applicationName}"
@@ -35,7 +36,17 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <!-- Voice transactions in the finance module -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <!-- The in-app update installs an APK kept in the app's own cache. -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+
+    <!-- Only open_filex asks for these (to open media from shared storage).
+         The app opens nothing from there, and files are chosen through the
+         system picker, which needs no permission. Dropped so the install
+         does not look like it wants the user's photos, videos and music. -->
+    <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" tools:node="remove" />
+    <uses-permission android:name="android.permission.READ_MEDIA_VIDEO" tools:node="remove" />
+    <uses-permission android:name="android.permission.READ_MEDIA_AUDIO" tools:node="remove" />
+    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" tools:node="remove" />
     
     <!-- Required to query activities that can process text, see:
          https://developer.android.com/training/package-visibility and
