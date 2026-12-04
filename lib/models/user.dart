@@ -20,6 +20,9 @@ class User {
   /// `YYYY-MM-DD` from `GET /profile`; null or "" when not filled.
   final String? birthDate;
 
+  /// From `GET /profile`; null or "" when the member has none.
+  final String? address;
+
   User({
     required this.id,
     required this.name,
@@ -37,6 +40,7 @@ class User {
     this.remark,
     this.groupName,
     this.birthDate,
+    this.address,
   });
 
   factory User.fromJson(Map<String, dynamic> json) {
@@ -93,6 +97,7 @@ class User {
       roles: rolesList,
       groupName: json['group_name'],
       birthDate: json['birth_date']?.toString(),
+      address: json['address']?.toString(),
     );
   }
 
@@ -114,6 +119,7 @@ class User {
       'roles': roles?.map((role) => role.toJson()).toList(),
       'group_name': groupName,
       'birth_date': birthDate,
+      'address': address,
     };
   }
 
