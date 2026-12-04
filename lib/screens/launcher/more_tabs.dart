@@ -583,6 +583,8 @@ class _LauncherProfileTabState extends State<LauncherProfileTab> {
             _infoRow(Icons.badge_outlined, 'User ID', user?.userId ?? ''),
             _infoRow(Icons.mail_outline_rounded, 'Email', user?.email ?? ''),
             _infoRow(Icons.phone_outlined, 'No. HP', user?.phone ?? ''),
+            if (editable)
+              _infoRow(Icons.home_outlined, 'Alamat', user?.address ?? ''),
             if (editable) _infoRow(Icons.cake_outlined, 'Tanggal lahir', birth),
             _infoRow(Icons.groups_outlined, 'Kelompok', user?.groupName ?? ''),
           ]),

@@ -352,7 +352,11 @@ String financeError(Object e) {
     switch (e.response?.statusCode) {
       case 400:
         if (reason.contains('reason')) return 'Alasan penolakan wajib diisi.';
-        return 'Data ditolak server. Periksa isian Anda.';
+        // finance-hub says why (a bad account, an amount, a date...): show it
+        // instead of hiding it behind a generic line.
+        return reason.isEmpty
+            ? 'Data ditolak server. Periksa isian Anda.'
+            : 'Data ditolak server: $reason';
       case 401:
         return 'Sesi Anda berakhir. Silakan masuk lagi.';
       case 403:

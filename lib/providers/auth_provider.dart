@@ -268,23 +268,16 @@ class AuthProvider with ChangeNotifier {
   }
 
   /// Picks up what login does not give, or what changed on another device
-  /// (or the web), from `GET /profile`: the photo and the date of birth.
-  /// Quiet: a failure leaves what is shown.
+  /// (or the web), from `GET /profile`: the photo, phone, date of birth and
+  /// address. Quiet: a failure leaves what is shown.
   Future<void> refreshProfile() async {
     if (_user == null) return;
     try {
       final body = (await _apiService.getProfile()).data;
       if (body is! Map) return;
-      final current = _user!.toJson();
-      final avatar = _avatarOf(body);
-      final birth = body['birth_date']?.toString().trim() ?? '';
-      if ((current['avatar'] ?? '') == avatar &&
-          (current['birth_date'] ?? '') == birth) {
-        return;
-      }
-      current['avatar'] = avatar.isEmpty ? null : avatar;
-      current['birth_date'] = birth;
-      _user = User.fromJson(current);
+      final next = refreshedProfile(_user!.toJson(), body, _avatarOf(body));
+      if (next == null) return;
+      _user = User.fromJson(next);
       await StorageService.saveUser(_user!);
       notifyListeners();
     } catch (e) {
@@ -297,4 +290,26 @@ class AuthProvider with ChangeNotifier {
     _error = null;
     notifyListeners();
   }
+}
+
+/// What `GET /profile` adds to the stored user: photo, phone, date of birth
+/// and address. Returns the new stored map, or null when nothing changed. A
+/// key the answer does not carry is left as it is; a key it carries empty
+/// clears ours (it was emptied elsewhere).
+Map<String, dynamic>? refreshedProfile(
+    Map<String, dynamic> current, Map body, String avatar) {
+  String text(Object? v) => v?.toString().trim() ?? '';
+  final next = {...current};
+  var changed = false;
+  void put(String key, String value, {bool nullWhenEmpty = false}) {
+    if (text(current[key]) == value) return;
+    next[key] = nullWhenEmpty && value.isEmpty ? null : value;
+    changed = true;
+  }
+
+  put('avatar', avatar, nullWhenEmpty: true);
+  for (final k in ['birth_date', 'phone', 'address']) {
+    if (body.containsKey(k)) put(k, text(body[k]), nullWhenEmpty: k != 'birth_date');
+  }
+  return changed ? next : null;
 }
