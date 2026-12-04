@@ -21,17 +21,19 @@ class TxnRow extends StatelessWidget {
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 10),
       child: Row(
+        // A long description wraps to as many lines as it needs; the icon and
+        // the amount stay level with its first line.
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           CategoryAvatar(txn.category, income: txn.isIncome),
           const SizedBox(width: Lx.s12),
           Expanded(
             child: Column(
+              mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(txn.title,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: Lx.cardHeading.copyWith(fontSize: 14)),
+                    style: Lx.cardHeading.copyWith(fontSize: 14, height: 1.3)),
                 if (sub.isNotEmpty || txn.isVoice)
                   Row(
                     children: [
@@ -55,6 +57,7 @@ class TxnRow extends StatelessWidget {
           Text(signedRp(txn.amount, txn.isIncome),
               style: Lx.cardHeading.copyWith(
                   fontSize: 14,
+                  height: 1.3,
                   color: moneyColor(txn.isIncome),
                   fontFeatures: tabular)),
         ],

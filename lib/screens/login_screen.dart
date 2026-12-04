@@ -216,7 +216,8 @@ class _LoginScreenState extends State<LoginScreen>
                             TextFormField(
                               controller: _userIdController,
                               keyboardType: TextInputType.emailAddress,
-                              style: const TextStyle(fontSize: 15),
+                              style: _inputStyle,
+                              cursorColor: _inputText,
                               decoration: _fieldDecoration(
                                 hint: 'Enter your user ID',
                                 icon: Icons.person_outline_rounded,
@@ -236,7 +237,8 @@ class _LoginScreenState extends State<LoginScreen>
                             TextFormField(
                               controller: _passwordController,
                               obscureText: _obscurePassword,
-                              style: const TextStyle(fontSize: 15),
+                              style: _inputStyle,
+                              cursorColor: _inputText,
                               decoration: _fieldDecoration(
                                 hint: 'Enter your password',
                                 icon: Icons.lock_outline_rounded,
@@ -360,6 +362,11 @@ class _LoginScreenState extends State<LoginScreen>
       ),
     );
   }
+
+  /// The card and the field fill are light in every theme, so the typed text
+  /// is dark in every theme (the dark theme's own text colour is white).
+  static const _inputText = Color(0xFF111827);
+  static const _inputStyle = TextStyle(fontSize: 15, color: _inputText);
 
   InputDecoration _fieldDecoration({
     required String hint,
