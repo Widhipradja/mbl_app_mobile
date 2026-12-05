@@ -21,7 +21,11 @@ bool sameDay(DateTime a, DateTime b) =>
 
 /// A month as a 7-column grid, Monday first. Days outside the month are
 /// blank. [marks] gives the level of each item on a day, already ordered;
-/// at most four dots are drawn, then "+N".
+/// up to three dots are drawn, or two and "+N" when there are more.
+///
+/// Seven columns leave about 40pt a day on a small phone, so the grid's
+/// text grows with the system size only up to [maxTextScale]; the full
+/// date and count are in each day's screen-reader label.
 class CalendarGrid extends StatelessWidget {
   const CalendarGrid({
     super.key,
@@ -37,7 +41,8 @@ class CalendarGrid extends StatelessWidget {
   final ValueChanged<DateTime> onSelect;
 
   static const _gap = 3.0;
-  static const _maxDots = 4;
+  static const _maxDots = 3;
+  static const maxTextScale = 1.3;
 
   @override
   Widget build(BuildContext context) {
@@ -52,41 +57,47 @@ class CalendarGrid extends StatelessWidget {
       cells.add(null);
     }
 
-    return Column(
-      children: [
-        Row(
-          children: [
-            for (final w in _weekdays)
-              Expanded(
-                child: Padding(
-                  padding: const EdgeInsets.only(bottom: 8),
-                  child: Text(
-                    w,
-                    textAlign: TextAlign.center,
-                    style: const TextStyle(
-                      fontSize: 11,
-                      fontWeight: FontWeight.w600,
-                      letterSpacing: 0.66,
-                      color: Ev.textSubtle,
+    return MediaQuery.withClampedTextScaling(
+      maxScaleFactor: maxTextScale,
+      child: Column(
+        children: [
+          Row(
+            children: [
+              for (final w in _weekdays)
+                Expanded(
+                  child: Padding(
+                    padding: const EdgeInsets.only(bottom: 8),
+                    child: Text(
+                      w,
+                      maxLines: 1,
+                      softWrap: false,
+                      overflow: TextOverflow.visible,
+                      textAlign: TextAlign.center,
+                      style: const TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w600,
+                        letterSpacing: 0.66,
+                        color: Ev.textSubtle,
+                      ),
                     ),
                   ),
                 ),
-              ),
-          ],
-        ),
-        for (var r = 0; r < cells.length; r += 7)
-          Padding(
-            padding: EdgeInsets.only(top: r == 0 ? 0 : _gap),
-            child: Row(
-              children: [
-                for (var c = 0; c < 7; c++) ...[
-                  if (c > 0) const SizedBox(width: _gap),
-                  Expanded(child: _cell(cells[r + c])),
-                ],
-              ],
-            ),
+            ],
           ),
-      ],
+          for (var r = 0; r < cells.length; r += 7)
+            Padding(
+              padding: EdgeInsets.only(top: r == 0 ? 0 : _gap),
+              child: Row(
+                children: [
+                  for (var c = 0; c < 7; c++) ...[
+                    if (c > 0) const SizedBox(width: _gap),
+                    Expanded(child: _cell(cells[r + c])),
+                  ],
+                ],
+              ),
+            ),
+        ],
+      ),
     );
   }
 
@@ -160,7 +171,9 @@ class CalendarGrid extends StatelessWidget {
 
   Widget _dots(List<EvLevel> m) {
     if (m.isEmpty) return const SizedBox.shrink();
-    final shown = m.take(_maxDots).toList();
+    // Three fit a small phone's day; with more, two dots and "+N" take
+    // the same width, so every day's dots keep one size.
+    final shown = m.length <= _maxDots ? m : m.take(_maxDots - 1).toList();
     final more = m.length - shown.length;
     return FittedBox(
       fit: BoxFit.scaleDown,

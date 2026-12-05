@@ -6,7 +6,7 @@ import '../launcher/launcher_models.dart'
 import 'attendance_data.dart';
 import 'attendance_roster_screen.dart';
 import 'event_data.dart';
-import 'event_form_screen.dart';
+import 'event_form_sheet.dart';
 import 'events_list_screen.dart' show EventChip, eventStatusChip, eventWhen;
 
 /// All fields of one event. Writers get "Ubah" and "Hapus".
@@ -70,8 +70,7 @@ class _EventDetailScreenState extends State<EventDetailScreen> {
       .showSnackBar(SnackBar(content: Text(text)));
 
   Future<void> _edit() async {
-    final saved = await Navigator.of(context).push<bool>(MaterialPageRoute(
-        builder: (_) => EventFormScreen(event: _event)));
+    final saved = await showEventFormSheet(context, event: _event);
     if (!mounted) return;
     if (saved == true) {
       // An edit can move the event to another month: back to the list.

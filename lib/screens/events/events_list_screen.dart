@@ -1,14 +1,17 @@
+import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../../config/events_tokens.dart';
 import '../launcher/launcher_models.dart' show monthsShort;
+import 'attendance_data.dart';
 import 'attendance_monthly_screen.dart';
+import 'attendance_roster_screen.dart';
 import 'calendar_grid.dart';
 import 'event_data.dart';
 import 'event_day_card.dart';
 import 'event_detail_screen.dart';
-import 'event_form_screen.dart';
+import 'event_form_sheet.dart';
 
 /// The month as a calendar with the picked day's events below it. Writers
 /// (`events/access`) also get add, edit and delete; everyone else is
@@ -35,6 +38,17 @@ class _EventsListScreenState extends State<EventsListScreen>
   /// Filters; null is "Semua". Both narrow the loaded month on the phone.
   String? _levelKey, _category;
 
+  /// The server's categories (the form's list); empty until read.
+  List<String> _lookupCategories = const [];
+
+  /// This month's attendance counts by event id, for writers only (the
+  /// monthly report lists every event that tracks attendance, except
+  /// Cancelled ones). Empty when unknown.
+  Map<String, MonthlyAttendanceItem> _attendance = const {};
+
+  /// Events whose roster is being rebuilt right now.
+  final Set<String> _syncing = {};
+
   static DateTime _dayOf(DateTime d) => DateTime(d.year, d.month, d.day);
 
   @override
@@ -43,6 +57,42 @@ class _EventsListScreenState extends State<EventsListScreen>
     WidgetsBinding.instance.addObserver(this);
     _load();
     _checkAccess();
+    _loadCategories();
+  }
+
+  Future<void> _loadCategories() async {
+    try {
+      final l = await eventRepo.lookups();
+      if (mounted) setState(() => _lookupCategories = l.categories);
+    } catch (e) {
+      // The month's own categories still fill the filter.
+      debugPrint('Event lookups error: $e');
+    }
+  }
+
+  /// The server's categories, then any other the month uses, no repeats.
+  List<String> get _categoryOptions {
+    final seen = <String>{};
+    return [
+      for (final c in [
+        ..._lookupCategories,
+        for (final e in _events) e.category,
+        if (_category != null) _category!,
+      ])
+        if (c.trim().isNotEmpty && seen.add(c.trim().toLowerCase())) c.trim()
+    ];
+  }
+
+  /// The list's own wording: the shared 5xx text talks about a form.
+  static String _loadError(Object e) {
+    if (e is DioException) {
+      final code = e.response?.statusCode;
+      if (code == 502 || code == 503 || code == 504) {
+        return 'Layanan kegiatan sedang tidak tersedia. Coba lagi sebentar '
+            'lagi.';
+      }
+    }
+    return eventError(e);
   }
 
   @override
@@ -61,6 +111,7 @@ class _EventsListScreenState extends State<EventsListScreen>
     try {
       final can = await eventRepo.canManage();
       if (mounted) setState(() => _canManage = can);
+      if (can) _loadAttendance();
     } catch (e) {
       debugPrint('Events access error: $e');
       // Unknown: keep the controls hidden.
@@ -78,12 +129,13 @@ class _EventsListScreenState extends State<EventsListScreen>
       final list = await eventRepo.month(month);
       if (!mounted || month != _month) return;
       setState(() => _events = list);
+      _loadAttendance();
     } catch (e) {
       debugPrint('Events load error: $e');
       if (!mounted || month != _month) return;
       setState(() {
         _events = const [];
-        _error = eventError(e);
+        _error = _loadError(e);
       });
     } finally {
       if (mounted && month == _month) setState(() => _loading = false);
@@ -100,6 +152,7 @@ class _EventsListScreenState extends State<EventsListScreen>
           ? _dayOf(now)
           : month;
       _events = const [];
+      _attendance = const {};
     });
     _load();
   }
@@ -128,8 +181,7 @@ class _EventsListScreenState extends State<EventsListScreen>
   }
 
   Future<void> _add() async {
-    final saved = await Navigator.of(context).push<bool>(
-        MaterialPageRoute(builder: (_) => const EventFormScreen()));
+    final saved = await showEventFormSheet(context, initialDate: _selected);
     if (!mounted) return;
     if (saved == true) {
       _load();
@@ -140,13 +192,53 @@ class _EventsListScreenState extends State<EventsListScreen>
   }
 
   Future<void> _edit(MobileEvent e) async {
-    final saved = await Navigator.of(context).push<bool>(
-        MaterialPageRoute(builder: (_) => EventFormScreen(event: e)));
+    final saved = await showEventFormSheet(context, event: e);
     if (!mounted) return;
     if (saved == true) {
       _load();
     } else if (saved == false) {
       _checkAccess();
+    }
+  }
+
+  /// One request for the whole month. A failure only hides the badges.
+  Future<void> _loadAttendance() async {
+    if (!_canManage) return;
+    final month = _month;
+    try {
+      final r = await attendanceRepo.monthly(month);
+      if (!mounted || month != _month) return;
+      setState(() => _attendance = {for (final a in r.events) a.eventId: a});
+    } catch (e) {
+      debugPrint('Monthly attendance error: $e');
+    }
+  }
+
+  Future<void> _openRoster(MobileEvent e) async {
+    await Navigator.of(context).push(MaterialPageRoute<void>(
+        builder: (_) => AttendanceRosterScreen(eventId: e.id)));
+    if (mounted) _loadAttendance();
+  }
+
+  /// "Buat daftar hadir": adds members who now match the event's settings
+  /// and removes those who no longer do (never anyone already recorded).
+  Future<void> _generate(MobileEvent e) async {
+    if (_syncing.contains(e.id)) return;
+    setState(() => _syncing.add(e.id));
+    final messenger = ScaffoldMessenger.of(context);
+    try {
+      final r = await attendanceRepo.sync(e.id);
+      messenger.showSnackBar(SnackBar(
+          content: Text(r.unchanged
+              ? 'Daftar hadir sudah terbaru.'
+              : 'Daftar hadir diperbarui: ${r.added} ditambah, '
+                  '${r.removed} dihapus.')));
+      await _loadAttendance();
+    } catch (err) {
+      debugPrint('Attendance sync error: $err');
+      messenger.showSnackBar(SnackBar(content: Text(attendanceError(err))));
+    } finally {
+      if (mounted) setState(() => _syncing.remove(e.id));
     }
   }
 
@@ -191,10 +283,7 @@ class _EventsListScreenState extends State<EventsListScreen>
           if ((_category == null ||
                   e.category.toLowerCase() == _category!.toLowerCase()) &&
               (_levelKey == null ||
-                  (e.level.isEmpty
-                          ? EvLevel.none
-                          : EvLevel.of(e.level))
-                      .key ==
+                  (e.level.isEmpty ? EvLevel.none : EvLevel.of(e.level)).key ==
                       _levelKey))
             e
       ];
@@ -231,7 +320,9 @@ class _EventsListScreenState extends State<EventsListScreen>
       }
     }
     List<EvLevel> marks(DateTime d) {
-      final l = [for (final e in byDay[eventDay(d)] ?? const <MobileEvent>[]) _markOf(e)];
+      final l = [
+        for (final e in byDay[eventDay(d)] ?? const <MobileEvent>[]) _markOf(e)
+      ];
       l.sort((a, b) => _order(a).compareTo(_order(b)));
       return l;
     }
@@ -296,54 +387,82 @@ class _EventsListScreenState extends State<EventsListScreen>
 
   // ── Pieces ────────────────────────────────────────────────────────────────
 
-  Widget _header() => Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
+  /// One row to move between months, one row of filters: kept short so
+  /// the day's events start high on the screen.
+  Widget _header() {
+    final now = DateTime.now();
+    final onToday = sameDay(_selected, _dayOf(now));
+    // Two rows of 36pt controls: past 150% text the month name has no
+    // room left beside "Hari ini".
+    return MediaQuery.withClampedTextScaling(
+      maxScaleFactor: 1.5,
+      child: Column(
         children: [
-          Text(
-            '${monthNamesLong[_month.month - 1]} ${_month.year}',
-            style: const TextStyle(
-                fontSize: 24,
-                fontWeight: FontWeight.w700,
-                letterSpacing: -0.48,
-                height: 1.2,
-                color: Ev.text),
-          ),
-          const SizedBox(height: 12),
-          Wrap(
-            spacing: 12,
-            runSpacing: 8,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            children: [
-              _segmented(),
-              _dropdown('Level', _levelKey, [
-                const (null, 'Semua'),
-                for (final l in EvLevel.all) (l.key, l.label),
-              ], (v) => setState(() => _levelKey = v)),
-              _dropdown('Kategori', _category, const [
-                (null, 'Semua'),
-                ('Umum', 'Umum'),
-                ('Generus', 'Generus'),
-              ], (v) => setState(() => _category = v)),
-            ],
-          ),
+          Row(children: [
+            Expanded(child: _monthSwitcher()),
+            const SizedBox(width: 8),
+            SizedBox(
+              height: 36,
+              child: OutlinedButton(
+                onPressed: onToday ? null : _goToday,
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: Ev.text,
+                  disabledForegroundColor: Ev.textSubtle,
+                  backgroundColor: Ev.surface,
+                  side: const BorderSide(color: Ev.borderStrong),
+                  padding: const EdgeInsets.symmetric(horizontal: 12),
+                  shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(Ev.r8)),
+                  textStyle: const TextStyle(
+                      fontSize: 13, fontWeight: FontWeight.w600),
+                ),
+                child: const Text('Hari ini'),
+              ),
+            ),
+          ]),
+          const SizedBox(height: 8),
+          Row(children: [
+            Expanded(
+              child: _dropdown(
+                  'Level',
+                  _levelKey,
+                  [
+                    const (null, 'Semua'),
+                    for (final l in EvLevel.all) (l.key, l.label),
+                  ],
+                  (v) => setState(() => _levelKey = v)),
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: _dropdown(
+                  'Kategori',
+                  _category,
+                  [
+                    const (null, 'Semua'),
+                    for (final c in _categoryOptions) (c, c),
+                  ],
+                  (v) => setState(() => _category = v)),
+            ),
+          ]),
         ],
-      );
+      ),
+    );
+  }
 
-  Widget _segmented() {
-    Widget part(Widget child, VoidCallback onTap, String tip) => Tooltip(
+  /// [‹  Desember 2026  ›], 36pt high, the month in the middle.
+  Widget _monthSwitcher() {
+    Widget arrow(IconData icon, String tip, VoidCallback onTap) => Tooltip(
           message: tip,
           child: InkWell(
             onTap: onTap,
             child: SizedBox(
+                width: 40,
                 height: 36,
-                child: Center(
-                    child: Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 12),
-                        child: child))),
+                child: Icon(icon, size: 20, color: Ev.text)),
           ),
         );
-    const divider = VerticalDivider(
-        width: 1, thickness: 1, color: Ev.borderStrong);
+    const divider =
+        VerticalDivider(width: 1, thickness: 1, color: Ev.borderStrong);
     return Container(
       height: 36,
       decoration: BoxDecoration(
@@ -354,61 +473,88 @@ class _EventsListScreenState extends State<EventsListScreen>
       clipBehavior: Clip.antiAlias,
       child: Material(
         color: Ev.surface,
-        child: Row(mainAxisSize: MainAxisSize.min, children: [
-          part(const Icon(Icons.chevron_left_rounded, size: 20, color: Ev.text),
-              () => _goMonth(DateTime(_month.year, _month.month - 1)),
-              'Bulan sebelumnya'),
+        child: Row(children: [
+          arrow(Icons.chevron_left_rounded, 'Bulan sebelumnya',
+              () => _goMonth(DateTime(_month.year, _month.month - 1))),
           divider,
-          part(
-              const Text('Hari ini',
-                  style: TextStyle(
-                      fontSize: 13,
-                      fontWeight: FontWeight.w600,
-                      color: Ev.text)),
-              _goToday,
-              'Ke hari ini'),
+          Expanded(
+            child: Semantics(
+              header: true,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 6),
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Text(
+                    '${monthNamesLong[_month.month - 1]} ${_month.year}',
+                    maxLines: 1,
+                    style: const TextStyle(
+                        fontSize: 15,
+                        fontWeight: FontWeight.w700,
+                        color: Ev.text,
+                        fontFeatures: Ev.tabular),
+                  ),
+                ),
+              ),
+            ),
+          ),
           divider,
-          part(const Icon(Icons.chevron_right_rounded, size: 20, color: Ev.text),
-              () => _goMonth(DateTime(_month.year, _month.month + 1)),
-              'Bulan berikutnya'),
+          arrow(Icons.chevron_right_rounded, 'Bulan berikutnya',
+              () => _goMonth(DateTime(_month.year, _month.month + 1))),
         ]),
       ),
     );
   }
 
-  Widget _dropdown(String label, String? value,
-      List<(String?, String)> options, ValueChanged<String?> onChanged) {
-    return Row(mainAxisSize: MainAxisSize.min, children: [
-      Text(label,
-          style: const TextStyle(fontSize: 13, color: Ev.textMuted)),
-      const SizedBox(width: 8),
-      Container(
-        height: 36,
-        padding: const EdgeInsets.only(left: 12, right: 6),
-        decoration: BoxDecoration(
-          color: Ev.surface,
+  /// A full-width dropdown that names its filter in the closed state
+  /// ("Level: Semua"); the open list shows only the choices.
+  Widget _dropdown(String label, String? value, List<(String?, String)> options,
+      ValueChanged<String?> onChanged) {
+    const style =
+        TextStyle(fontSize: 13, fontWeight: FontWeight.w500, color: Ev.text);
+    return Container(
+      height: 36,
+      padding: const EdgeInsets.only(left: 12, right: 6),
+      decoration: BoxDecoration(
+        color: Ev.surface,
+        borderRadius: BorderRadius.circular(Ev.r8),
+        border: Border.all(color: Ev.borderStrong),
+      ),
+      child: DropdownButtonHideUnderline(
+        child: DropdownButton<String?>(
+          value: value,
+          isDense: true,
+          isExpanded: true,
           borderRadius: BorderRadius.circular(Ev.r8),
-          border: Border.all(color: Ev.borderStrong),
-        ),
-        child: DropdownButtonHideUnderline(
-          child: DropdownButton<String?>(
-            value: value,
-            isDense: true,
-            borderRadius: BorderRadius.circular(Ev.r8),
-            dropdownColor: Ev.surface,
-            icon: const Icon(Icons.expand_more_rounded,
-                size: 20, color: Ev.textSubtle),
-            style: const TextStyle(
-                fontSize: 13, fontWeight: FontWeight.w500, color: Ev.text),
-            items: [
-              for (final o in options)
-                DropdownMenuItem<String?>(value: o.$1, child: Text(o.$2)),
-            ],
-            onChanged: onChanged,
-          ),
+          dropdownColor: Ev.surface,
+          icon: const Icon(Icons.expand_more_rounded,
+              size: 20, color: Ev.textSubtle),
+          style: style,
+          selectedItemBuilder: (_) => [
+            for (final o in options)
+              Align(
+                alignment: Alignment.centerLeft,
+                child: Text.rich(
+                  TextSpan(children: [
+                    TextSpan(
+                        text: '$label: ',
+                        style: const TextStyle(
+                            fontWeight: FontWeight.w400, color: Ev.textMuted)),
+                    TextSpan(text: o.$2),
+                  ]),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: style,
+                ),
+              ),
+          ],
+          items: [
+            for (final o in options)
+              DropdownMenuItem<String?>(value: o.$1, child: Text(o.$2)),
+          ],
+          onChanged: onChanged,
         ),
       ),
-    ]);
+    );
   }
 
   Widget _errorBox(String message) => Container(
@@ -478,6 +624,26 @@ class _EventsListScreenState extends State<EventsListScreen>
         ),
       );
 
+  /// "Jumat, 4 Desember"; the year only when it is not this year.
+  static String _panelDate(DateTime d) => d.year == DateTime.now().year
+      ? '${dayNamesLong[d.weekday - 1]}, ${d.day} ${monthNamesLong[d.month - 1]}'
+      : fullDateLabel(d);
+
+  /// The panel's message box: empty day, loading or not loaded.
+  Widget _note(String text) => Container(
+        width: double.infinity,
+        padding: const EdgeInsets.symmetric(vertical: 24, horizontal: 16),
+        decoration: BoxDecoration(
+          color: Ev.surfaceMuted,
+          borderRadius: BorderRadius.circular(Ev.r8),
+          border: Border.all(color: Ev.borderStrong),
+        ),
+        child: Text(text,
+            textAlign: TextAlign.center,
+            style: const TextStyle(
+                fontSize: 15, height: 1.4, color: Ev.textSubtle)),
+      );
+
   Widget _dayPanel(List<MobileEvent> events, bool isToday) => Container(
         width: double.infinity,
         padding: const EdgeInsets.all(16),
@@ -499,7 +665,7 @@ class _EventsListScreenState extends State<EventsListScreen>
                               letterSpacing: 0.72,
                               color: Ev.textSubtle)),
                       const SizedBox(height: 2),
-                      Text(fullDateLabel(_selected),
+                      Text(_panelDate(_selected),
                           style: const TextStyle(
                               fontSize: 18,
                               fontWeight: FontWeight.w700,
@@ -530,26 +696,16 @@ class _EventsListScreenState extends State<EventsListScreen>
               ],
             ),
             const SizedBox(height: 12),
-            if (events.isEmpty)
-              Container(
-                width: double.infinity,
-                padding:
-                    const EdgeInsets.symmetric(vertical: 24, horizontal: 16),
-                decoration: BoxDecoration(
-                  color: Ev.surfaceMuted,
-                  borderRadius: BorderRadius.circular(Ev.r8),
-                  border: Border.all(color: Ev.borderStrong),
-                ),
-                child: Text(
-                  _canManage
-                      ? 'Tidak ada kegiatan di hari ini. Gunakan "Tambah" '
-                          'untuk menambahkan.'
-                      : 'Tidak ada kegiatan di hari ini.',
-                  textAlign: TextAlign.center,
-                  style: const TextStyle(
-                      fontSize: 15, height: 1.4, color: Ev.textSubtle),
-                ),
-              )
+            if (_error != null)
+              _note('Kegiatan belum bisa dimuat. Ketuk "Coba lagi" di atas '
+                  'atau tarik layar ke bawah.')
+            else if (_loading && _events.isEmpty)
+              _note('Memuat kegiatan...')
+            else if (events.isEmpty)
+              _note(_canManage
+                  ? 'Tidak ada kegiatan di hari ini. Gunakan "Tambah" '
+                      'untuk menambahkan.'
+                  : 'Tidak ada kegiatan di hari ini.')
             else
               for (var i = 0; i < events.length; i++) ...[
                 if (i > 0) const SizedBox(height: 8),
@@ -558,6 +714,19 @@ class _EventsListScreenState extends State<EventsListScreen>
                   onTap: () => _open(events[i]),
                   onEdit: _canManage ? () => _edit(events[i]) : null,
                   onDelete: _canManage ? () => _delete(events[i]) : null,
+                  attendance: _attendance[events[i].id],
+                  onAttendance:
+                      _canManage && _attendance.containsKey(events[i].id)
+                          ? () => _openRoster(events[i])
+                          : null,
+                  // Only while the roster can still change.
+                  onGenerate: _canManage &&
+                          _attendance.containsKey(events[i].id) &&
+                          !_syncing.contains(events[i].id) &&
+                          events[i].status != 'Completed' &&
+                          events[i].status != 'Cancelled'
+                      ? () => _generate(events[i])
+                      : null,
                 ),
               ],
           ],
@@ -608,8 +777,8 @@ class EventChip extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Container(
         padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-        decoration:
-            BoxDecoration(color: tint, borderRadius: BorderRadius.circular(999)),
+        decoration: BoxDecoration(
+            color: tint, borderRadius: BorderRadius.circular(999)),
         child: Row(mainAxisSize: MainAxisSize.min, children: [
           if (icon != null) ...[
             Icon(icon, size: 13, color: fg),
@@ -621,4 +790,3 @@ class EventChip extends StatelessWidget {
         ]),
       );
 }
-

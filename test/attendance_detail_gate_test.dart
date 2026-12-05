@@ -73,7 +73,7 @@ void main() {
       await _open(t, repo, canManage: true, track: true);
       await t.tap(find.text('Attendance'));
       await t.pumpAndSettle();
-      expect(find.text('Mark all present'), findsOneWidget);
+      expect(find.text('Tandai semua hadir'), findsOneWidget);
       expect(repo.rosterCalls, 1);
     });
   });

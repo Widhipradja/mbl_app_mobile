@@ -2,10 +2,12 @@ import 'package:flutter/material.dart';
 
 import '../../config/events_tokens.dart';
 import '../launcher/launcher_models.dart' show monthsShort;
+import 'attendance_data.dart';
 import 'event_data.dart';
 
 /// One event in the selected-day panel. Edit and delete show only for
-/// writers; tapping the card opens the detail (attendance lives there).
+/// writers; tapping the card opens the detail (attendance lives there),
+/// which the "Lihat detail" line at its foot says.
 class EventDayCard extends StatelessWidget {
   const EventDayCard({
     super.key,
@@ -13,11 +15,28 @@ class EventDayCard extends StatelessWidget {
     required this.onTap,
     this.onEdit,
     this.onDelete,
+    this.attendance,
+    this.onAttendance,
+    this.onGenerate,
   });
 
   final MobileEvent event;
   final VoidCallback onTap;
   final VoidCallback? onEdit, onDelete;
+
+  /// The server's count when the event tracks attendance (from the monthly
+  /// report); null when it does not, or when the count is not known.
+  final MonthlyAttendanceItem? attendance;
+
+  /// Opens the roster; and rebuilds it from the event's settings
+  /// ("Buat daftar hadir"). Null hides the button.
+  final VoidCallback? onAttendance, onGenerate;
+
+  /// "12 dari 20 hadir · Izin 2 · Alpa: 3"; absent is only a number once the
+  /// event is Completed.
+  static String attendanceSummary(MonthlyAttendanceItem a) =>
+      '${a.present} dari ${a.expected} hadir · Izin ${a.permission} · '
+      'Alpa: ${a.isCompleted ? a.absent : '—'}';
 
   /// "08:00–10:00", "Seluruh hari" or "12 Nov – 14 Nov 2026".
   static String when(MobileEvent e) {
@@ -35,7 +54,11 @@ class EventDayCard extends StatelessWidget {
     final e = event;
     final level = e.level.isEmpty ? null : EvLevel.of(e.level);
     final status = _status(e.status);
-    final hasActions = onEdit != null || onDelete != null;
+    final hasActions = onEdit != null ||
+        onDelete != null ||
+        onAttendance != null ||
+        onGenerate != null;
+    final att = attendance;
 
     final content = Padding(
       padding: const EdgeInsets.fromLTRB(16, 14, 8, 14),
@@ -70,6 +93,21 @@ class EventDayCard extends StatelessWidget {
                         _badge(level.label, level.soft, level.text, level.dot),
                       if (status != null)
                         _badge(status.$1, status.$2, status.$3, status.$4),
+                      if (att != null)
+                        Tooltip(
+                          message: attendanceSummary(att),
+                          triggerMode: TooltipTriggerMode.tap,
+                          showDuration: const Duration(seconds: 4),
+                          child: Semantics(
+                            label: attendanceSummary(att),
+                            excludeSemantics: true,
+                            child: _badge(
+                                '${att.present}/${att.expected} hadir',
+                                Ev.infoSoft,
+                                Ev.infoText,
+                                Ev.infoBorder),
+                          ),
+                        ),
                     ],
                   ),
                   const SizedBox(height: 8),
@@ -88,6 +126,19 @@ class EventDayCard extends StatelessWidget {
                     Text(e.description, style: _muted),
                   ],
                   if (e.materials.isNotEmpty) _materials(e.materials),
+                  const SizedBox(height: 10),
+                  const ExcludeSemantics(
+                    child: Row(mainAxisSize: MainAxisSize.min, children: [
+                      Text('Lihat detail',
+                          style: TextStyle(
+                              fontSize: 13,
+                              fontWeight: FontWeight.w600,
+                              color: Ev.accentText)),
+                      SizedBox(width: 2),
+                      Icon(Icons.chevron_right_rounded,
+                          size: 18, color: Ev.accentText),
+                    ]),
+                  ),
                 ],
               ),
             ),
@@ -95,6 +146,12 @@ class EventDayCard extends StatelessWidget {
           if (hasActions)
             Column(
               children: [
+                if (onAttendance != null)
+                  _action(Icons.fact_check_outlined, 'Daftar hadir',
+                      onAttendance!, Ev.accentText),
+                if (onGenerate != null)
+                  _action(Icons.sync_rounded, 'Buat daftar hadir', onGenerate!,
+                      Ev.textMuted),
                 if (onEdit != null)
                   _action(Icons.edit_outlined, 'Ubah kegiatan', onEdit!,
                       Ev.textMuted),
@@ -111,6 +168,7 @@ class EventDayCard extends StatelessWidget {
     return Semantics(
       button: true,
       label: '${e.title}, ${when(e)}',
+      hint: 'Buka detail kegiatan',
       child: Container(
         decoration: Ev.card(),
         clipBehavior: Clip.antiAlias,
@@ -122,8 +180,7 @@ class EventDayCard extends StatelessWidget {
               child: Row(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  if (e.isAnnouncement)
-                    Container(width: 3, color: Ev.warning),
+                  if (e.isAnnouncement) Container(width: 3, color: Ev.warning),
                   Expanded(child: content),
                 ],
               ),
@@ -209,7 +266,12 @@ class EventDayCard extends StatelessWidget {
   static (String, Color, Color, Color)? _status(String s) {
     switch (s) {
       case 'Ongoing':
-        return ('Berlangsung', Ev.warningSoft, Ev.warningText, Ev.warningBorder);
+        return (
+          'Berlangsung',
+          Ev.warningSoft,
+          Ev.warningText,
+          Ev.warningBorder
+        );
       case 'Completed':
         return ('Selesai', Ev.successSoft, Ev.successText, Ev.successBorder);
       case 'Cancelled':

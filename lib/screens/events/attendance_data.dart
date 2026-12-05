@@ -342,35 +342,35 @@ AttendanceFailure attendanceFailure(Object e) {
 }
 
 const attendanceNotRecognized =
-    'Your session is not recognized by the events service.';
+    'Sesi Anda tidak dikenali oleh layanan kegiatan.';
 
-/// What to tell the user, in English like the rest of the attendance screens.
+/// What to tell the user, in Indonesian like the rest of Kegiatan.
 String attendanceError(Object e) {
   switch (attendanceFailure(e)) {
     case AttendanceFailure.notWriter:
-      return 'You do not have access to take attendance for this event.';
+      return 'Anda tidak punya akses untuk mencatat kehadiran kegiatan ini.';
     case AttendanceFailure.notProvisioned:
       return attendanceNotRecognized;
     case AttendanceFailure.moduleOff:
-      return 'Events are not available for your account.';
+      return 'Modul kegiatan tidak tersedia untuk akun Anda.';
     case AttendanceFailure.locked:
-      return 'This event is completed, so its attendance is locked. '
-          'Reopen it in the web app to change it.';
+      return 'Kegiatan ini sudah selesai, jadi kehadirannya terkunci. '
+          'Buka kembali untuk mengubah.';
     case AttendanceFailure.notTracked:
-      return 'This event does not track attendance.';
+      return 'Kegiatan ini tidak mencatat kehadiran.';
     case AttendanceFailure.notRostered:
-      return 'That member is no longer on this roster. The list was refreshed.';
+      return 'Anggota itu sudah tidak ada di daftar. Daftar dimuat ulang.';
     case AttendanceFailure.eventNotFound:
-      return 'This event no longer exists.';
+      return 'Kegiatan ini sudah tidak ada.';
     case AttendanceFailure.badRequest:
       final r = _reason(e);
-      return r.isNotEmpty ? r : 'The server rejected that change.';
+      return r.isNotEmpty ? r : 'Perubahan ditolak server.';
     case AttendanceFailure.sessionEnded:
-      return 'Your session has expired. Please sign in again.';
+      return 'Sesi Anda berakhir. Silakan masuk lagi.';
     case AttendanceFailure.unavailable:
-      return 'Could not reach the events service. Check your connection '
-          'and try again.';
+      return 'Tidak bisa terhubung ke layanan kegiatan. Periksa koneksi lalu '
+          'coba lagi.';
     case AttendanceFailure.other:
-      return 'Something went wrong. Please try again.';
+      return 'Terjadi kesalahan. Coba lagi.';
   }
 }

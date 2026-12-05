@@ -103,6 +103,25 @@ class MobileEvent {
   bool get hasTime => startTime.isNotEmpty && endTime.isNotEmpty;
   DateTime? get start => parseEventDay(startDate);
   DateTime? get end => parseEventDay(endDate.isEmpty ? startDate : endDate);
+
+  /// The whole event as `PUT events/:id` wants it, with [status] replacing
+  /// the stored one. event-reminder's update replaces every field, so a
+  /// status change must send the rest back unchanged; read the event first
+  /// (`GET events/:id`) so materials and times are current.
+  Map<String, dynamic> toWriteBody({String? status}) => {
+        'title': title,
+        'description': description,
+        'location': location,
+        'category': category,
+        'level': level,
+        'kind': kind,
+        'status': status ?? this.status,
+        'start_date': startDate,
+        'end_date': isMultiDay ? endDate : null,
+        if (!isMultiDay && hasTime) 'start_time': startTime,
+        if (!isMultiDay && hasTime) 'end_time': endTime,
+        'materials': [for (final m in materials) m.toJson()],
+      };
 }
 
 /// The form's choices. Categories are required and must be one of them;

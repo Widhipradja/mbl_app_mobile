@@ -19,22 +19,21 @@ void main() {
       final r = AttendanceRoster.fromJson(rosterJson(track: false, rows: []));
       expect(r.tally, isNull);
       expect(r.trackAttendance, isFalse);
-      expect(attendanceSummaryLine(r), 'No roster yet');
+      expect(attendanceSummaryLine(r), 'Belum ada daftar');
     });
   });
 
   group('U-02 summary line', () {
     test('Completed shows Absent as a number', () {
       final r = AttendanceRoster.fromJson(rosterJson(status: 'Completed'));
-      expect(attendanceSummaryLine(r),
-          'Present 40 of 63 · Permission 5 · Absent 18');
+      expect(attendanceSummaryLine(r), 'Hadir 40 dari 63 · Izin 5 · Alpa: 18');
     });
 
     for (final s in ['Scheduled', 'Ongoing', 'Cancelled']) {
-      test('$s shows Not recorded yet, never the number', () {
+      test('$s shows Belum dicatat, never the number', () {
         final r = AttendanceRoster.fromJson(rosterJson(status: s));
         final line = attendanceSummaryLine(r);
-        expect(line, 'Present 40 of 63 · Permission 5 · Absent: Not recorded yet');
+        expect(line, 'Hadir 40 dari 63 · Izin 5 · Alpa: Belum dicatat');
         expect(line, isNot(contains('18')));
       });
     }
@@ -51,7 +50,7 @@ void main() {
       final e = failure(403, {'code': 'not_event_writer', 'error': 'x'});
       expect(attendanceFailure(e), AttendanceFailure.notWriter);
       expect(attendanceError(e),
-          'You do not have access to take attendance for this event.');
+          'Anda tidak punya akses untuk mencatat kehadiran kegiatan ini.');
     });
 
     test('403 without a code is the module being off', () {
@@ -69,7 +68,7 @@ void main() {
       expect(attendanceFailure(failure(404, {'code': 'event_not_found'})),
           AttendanceFailure.eventNotFound);
       expect(attendanceError(failure(409, {'code': 'attendance_locked'})),
-          contains('Reopen it in the web app'));
+          contains('Buka kembali untuk mengubah'));
     });
 
     test('5xx is unavailable, 401 is a real session end', () {
