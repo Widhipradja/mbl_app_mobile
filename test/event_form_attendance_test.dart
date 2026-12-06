@@ -1,5 +1,6 @@
 import 'package:baraka_funds/screens/events/event_data.dart';
 import 'package:baraka_funds/screens/events/event_form_sheet.dart';
+import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -14,8 +15,16 @@ Map<String, dynamic> _event({String kind = 'event'}) => {
     };
 
 class _Repo extends EventRepository {
-  _Repo({Map<String, dynamic>? settings, this.withSettings = true})
-      : settings = settings ?? const {};
+  _Repo({
+    Map<String, dynamic>? settings,
+    this.withSettings = true,
+    this.categories = const ['DEWASA', 'REMAJA', 'ANAK'],
+    this.categoriesError,
+  }) : settings = settings ?? const {};
+
+  /// What the member-categories call answers, or throws.
+  final List<String> categories;
+  final Object? categoriesError;
 
   /// The four settings the read answers with.
   final Map<String, dynamic> settings;
@@ -23,6 +32,12 @@ class _Repo extends EventRepository {
   /// False: an older gateway whose read carries no settings.
   final bool withSettings;
   final calls = <String>[];
+
+  /// The calls about the event itself, without the categories read.
+  List<String> get writes => [
+        for (final c in calls)
+          if (c != 'categories') c
+      ];
   final bodies = <Map<String, dynamic>>[];
 
   @override
@@ -38,6 +53,13 @@ class _Repo extends EventRepository {
         ...settings,
       },
     });
+  }
+
+  @override
+  Future<List<String>> memberCategories() async {
+    calls.add('categories');
+    if (categoriesError != null) throw categoriesError!;
+    return categories;
   }
 
   @override
@@ -153,6 +175,29 @@ void main() {
               .bodyChanges(before),
           {'track_attendance': false});
     });
+
+    test('categories go as the whole list, only when the set changed', () {
+      const before = AttendanceSettings(
+          trackAttendance: true, attendeeCategories: ['DEWASA', 'REMAJA']);
+      // Same set in another order: nothing to send.
+      expect(
+          before.copyWith(
+              attendeeCategories: ['REMAJA', 'DEWASA']).bodyChanges(before),
+          isEmpty);
+      expect(
+          before.copyWith(attendeeCategories: ['DEWASA']).bodyChanges(before), {
+        'attendee_categories': ['DEWASA']
+      });
+      // Empty means every category and must be sent to clear the stored list.
+      expect(before.copyWith(attendeeCategories: []).bodyChanges(before),
+          {'attendee_categories': <String>[]});
+      // Tracking off: the stored list is left alone.
+      expect(
+          before.copyWith(
+              trackAttendance: false,
+              attendeeCategories: []).bodyChanges(before),
+          {'track_attendance': false});
+    });
   });
 
   testWidgets('editing: turning tracking on is one request with the settings',
@@ -168,7 +213,7 @@ void main() {
     await t.pumpAndSettle();
     expect(find.textContaining('Sinkronkan anggota'), findsOneWidget);
     await _save(t);
-    expect(repo.calls, ['get', 'update']); // no second call
+    expect(repo.writes, ['get', 'update']); // no second call
     expect(repo.bodies.single['track_attendance'], true);
     expect(repo.bodies.single['sex_filter'], 'F');
     expect(repo.bodies.single['title'], 'Pengajian Kelompok');
@@ -215,22 +260,154 @@ void main() {
     expect(repo.bodies.single['sex_filter'], isNull);
   });
 
-  testWidgets('categories and PIC from the web are shown and never sent',
-      (t) async {
+  testWidgets('the PIC from the web is shown and never sent', (t) async {
     final repo = _Repo(settings: {
       'track_attendance': true,
-      'attendee_categories': ['DEWASA', 'REMAJA'],
       'pic_member_id': 'p-1',
     });
     await _open(t, repo);
-    await _scrollTo(t, find.text('Kategori anggota: DEWASA, REMAJA'));
-    expect(find.text('PIC sudah ditentukan.'), findsOneWidget);
+    await _scrollTo(t, find.text('PIC sudah ditentukan.'));
     await t.tap(find.text('Laki-laki'));
     await t.pumpAndSettle();
     await _save(t);
     expect(repo.bodies.single['sex_filter'], 'M');
-    expect(repo.bodies.single.containsKey('attendee_categories'), isFalse);
     expect(repo.bodies.single.containsKey('pic_member_id'), isFalse);
+  });
+
+  group('member categories', () {
+    bool selected(WidgetTester t, String label) =>
+        t.widget<FilterChip>(find.widgetWithText(FilterChip, label)).selected;
+
+    testWidgets('the server list is offered and the stored ones are selected',
+        (t) async {
+      final repo = _Repo(settings: {
+        'track_attendance': true,
+        'attendee_categories': ['DEWASA'],
+      });
+      await _open(t, repo);
+      await _scrollTo(t, find.text('Kategori anggota'));
+      expect(selected(t, 'DEWASA'), isTrue);
+      expect(selected(t, 'REMAJA'), isFalse);
+      expect(find.widgetWithText(FilterChip, 'ANAK'), findsOneWidget);
+      expect(
+          find.text('Tanpa pilihan berarti semua kategori.'), findsOneWidget);
+    });
+
+    testWidgets('choosing one sends the whole list in the server order',
+        (t) async {
+      final repo = _Repo(settings: {
+        'track_attendance': true,
+        'attendee_categories': ['ANAK'],
+      });
+      await _open(t, repo);
+      await _scrollTo(t, find.widgetWithText(FilterChip, 'DEWASA'));
+      await t.tap(find.widgetWithText(FilterChip, 'DEWASA'));
+      await t.pumpAndSettle();
+      await _save(t);
+      expect(repo.bodies.single['attendee_categories'], ['DEWASA', 'ANAK']);
+    });
+
+    testWidgets('untouched categories are not sent', (t) async {
+      final repo = _Repo(settings: {
+        'track_attendance': true,
+        'attendee_categories': ['DEWASA'],
+      });
+      await _open(t, repo);
+      await _save(t);
+      expect(repo.bodies.single.containsKey('attendee_categories'), isFalse);
+    });
+
+    testWidgets('unselecting the last one sends [] (every category)',
+        (t) async {
+      final repo = _Repo(settings: {
+        'track_attendance': true,
+        'attendee_categories': ['DEWASA'],
+      });
+      await _open(t, repo);
+      await _scrollTo(t, find.widgetWithText(FilterChip, 'DEWASA'));
+      await t.tap(find.widgetWithText(FilterChip, 'DEWASA'));
+      await t.pumpAndSettle();
+      await _save(t);
+      expect(repo.bodies.single['attendee_categories'], <String>[]);
+    });
+
+    testWidgets('a stored category the server list lacks is kept', (t) async {
+      final repo = _Repo(settings: {
+        'track_attendance': true,
+        'attendee_categories': ['LAMA'],
+      });
+      await _open(t, repo);
+      await _scrollTo(t, find.widgetWithText(FilterChip, 'LAMA'));
+      expect(selected(t, 'LAMA'), isTrue);
+      await t.tap(find.widgetWithText(FilterChip, 'REMAJA'));
+      await t.pumpAndSettle();
+      await _save(t);
+      expect(repo.bodies.single['attendee_categories'], ['REMAJA', 'LAMA']);
+    });
+
+    testWidgets('adding: the chosen categories go in the create body',
+        (t) async {
+      final repo = _Repo();
+      await _open(t, repo, edit: false);
+      await t.enterText(find.byType(TextFormField).first, 'Rapat pengurus');
+      await _scrollTo(t, find.text('Catat kehadiran'));
+      await t.tap(find.text('Catat kehadiran'));
+      await t.pumpAndSettle();
+      await _scrollTo(t, find.widgetWithText(FilterChip, 'ANAK'));
+      await t.tap(find.widgetWithText(FilterChip, 'ANAK'));
+      await t.pumpAndSettle();
+      await _save(t);
+      expect(repo.bodies.single['track_attendance'], true);
+      expect(repo.bodies.single['attendee_categories'], ['ANAK']);
+    });
+
+    testWidgets('no more than 20 can be chosen', (t) async {
+      final all = [
+        for (var i = 1; i <= 22; i++) 'K${i.toString().padLeft(2, '0')}'
+      ];
+      final repo = _Repo(
+        categories: all,
+        settings: {
+          'track_attendance': true,
+          'attendee_categories': all.take(20).toList()
+        },
+      );
+      await _open(t, repo);
+      await _scrollTo(t, find.text('Maksimal 20 kategori.'));
+      expect(
+          t
+              .widget<FilterChip>(find.widgetWithText(FilterChip, 'K21'))
+              .onSelected,
+          isNull);
+      // Unselecting still works.
+      expect(
+          t
+              .widget<FilterChip>(find.widgetWithText(FilterChip, 'K01'))
+              .onSelected,
+          isNotNull);
+    });
+
+    testWidgets('a failed load keeps the stored ones, says so, and still saves',
+        (t) async {
+      final repo = _Repo(
+        categoriesError: DioException(
+            requestOptions: RequestOptions(path: '/x'),
+            response: Response(
+                requestOptions: RequestOptions(path: '/x'), statusCode: 502)),
+        settings: {
+          'track_attendance': true,
+          'attendee_categories': ['DEWASA'],
+        },
+      );
+      final results = await _open(t, repo);
+      await _scrollTo(
+          t, find.textContaining('Daftar kategori belum bisa dimuat'));
+      expect(selected(t, 'DEWASA'), isTrue);
+      expect(find.widgetWithText(FilterChip, 'REMAJA'), findsNothing);
+      await _save(t);
+      expect(repo.bodies.single.containsKey('attendee_categories'), isFalse);
+      expect(results, [true]);
+    });
   });
 
   testWidgets('a gateway that does not send the settings hides the section',
@@ -253,7 +430,7 @@ void main() {
     await t.tap(find.text('Catat kehadiran'));
     await t.pumpAndSettle();
     await _save(t);
-    expect(repo.calls, ['create']);
+    expect(repo.writes, ['create']);
     expect(repo.bodies.single['track_attendance'], true);
     expect(repo.bodies.single.containsKey('sex_filter'), isFalse);
     expect(results, [true]);
@@ -264,7 +441,7 @@ void main() {
     await _open(t, repo, edit: false);
     await t.enterText(find.byType(TextFormField).first, 'Rapat pengurus');
     await _save(t);
-    expect(repo.calls, ['create']);
+    expect(repo.writes, ['create']);
     expect(repo.bodies.single.containsKey('track_attendance'), isFalse);
   });
 

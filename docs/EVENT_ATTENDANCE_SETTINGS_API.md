@@ -64,28 +64,42 @@ apart by `code`: `attendance_locked`, `not_tracked` (409), `not_rostered`, `even
 An event with no settings reads as `track_attendance: false`, `attendee_categories: []`,
 `sex_filter: null`, `pic_member_id: null` (an empty `sex_filter` is also `null`). Only this
 single-event read has them; the event list and the `POST`/`PUT` answers do not. `attendee_categories`
-and `pic_member_id` are raw values (category text, member id): there is no endpoint yet to turn
-them into names (see #1–#4 below), so show them as they are or leave them read-only.
+are category texts (the same `value`s `GET /events/member-categories` returns). `pic_member_id` is
+a raw member id: there is no endpoint yet to turn it into a name (see "Still needed").
+
+## Member categories (to choose `attendee_categories`)
+
+`GET /events/member-categories` → `{"categories": [{"value": "DEWASA", "order": 1}, {"value": "REMAJA", "order": 2}]}`
+
+- Send the `value` text in `attendee_categories`.
+- A tenant with no categories set gets `DEWASA, REMAJA, ANAK, CR, LANSIA`.
+- `403 tenant required`. An upstream failure is `502` or `504`, never the default list.
+
+## How the settings filter the roster (event-reminder's rules)
+
+- The roster is the active members matching **both** the categories and the sex filter.
+- An empty category list means every category.
+- `sex_filter` `""` or `null` means everyone; `M` or `F` narrows it.
+- Limits: up to 20 categories, each up to 50 characters.
+- Saving the event does not rebuild the roster; call `POST /events/:id/attendance/sync`.
+
+## What the app does with it
+
+- The Kehadiran section has the "Catat kehadiran" switch, the "Peserta" choice (sex) and a
+  "Kategori anggota" multi-select built from `GET /events/member-categories`.
+- Categories are sent as the **whole list** (the server replaces it), only when the chosen set
+  changed, and only while tracking is on. Choosing none sends `[]` (every category).
+- A category already on the event that the list does not offer stays selectable, so editing never
+  drops one. If the list cannot be loaded, the chips for the stored categories remain, the
+  section says so with "Coba lagi", and the event can still be saved.
+- At 20 chosen, the others are disabled.
 
 ## Still needed
 
 | # | What | For | Status |
 |---|---|---|---|
-| 1 | list of member categories (member-hub or event-reminder) | category picker | upstream path and response shape unknown; `GET /events/lookups` returns only `categories` and `locations` of the event lookups, which are event categories, not member categories |
-| 2 | gateway `GET /events/member-categories` | passes #1 to the app | blocked on #1 |
-| 3 | member search by name in the tenant (member-hub) | PIC picker | path, response shape (id, name), query parameter, and whether event writers may call it are unknown |
-| 4 | gateway `GET /events/members?q=` | passes #3 to the app | blocked on #3 |
-| 5 | event-reminder's allowed `sex_filter` values | the "Peserta" choice | unconfirmed; the app assumes `""`, `M`, `F`. The gateway forwards any text |
+| 1 | member search by name in the tenant (member-hub) | PIC picker | path, response shape (id, name), query parameter, and whether event writers may call it are unknown |
+| 2 | gateway `GET /events/members?q=` | passes #1 to the app | blocked on #1 |
 
-Until #1–#4 exist the app cannot edit categories or the PIC; they stay a web-only setting and
-the form says so.
-
-## Changes from the earlier draft of this file
-
-- Removed `GET`/`PUT /events/:id/attendance-settings` and the `{settings}` envelope: neither
-  route exists. Settings go through `POST`/`PUT /events` instead.
-- Removed the reference to `docs/superpowers/specs/2026-12-06-event-attendance-settings-design.md`:
-  that file is not in the repo.
-- `GET /events/:id` now returns the four settings, so the edit form can prefill them.
-- The app may now send `attendee_categories` and `pic_member_id` (it could not before); it only
-  lacks a way to choose them or show them by name.
+Until these exist the app cannot edit the PIC: it shows "PIC sudah ditentukan." when one is set,
+never sends it, and says the PIC is set on the web.

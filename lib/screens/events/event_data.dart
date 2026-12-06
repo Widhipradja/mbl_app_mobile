@@ -201,6 +201,14 @@ class EventRepository {
   Future<EventLookups> lookups() async =>
       EventLookups.fromJson((await ApiService().getEventLookups()).data);
 
+  /// Member categories an event can expect (`DEWASA`, `REMAJA`, ...), in the
+  /// server's order. A tenant with none set still gets a default list; an
+  /// upstream failure is an error here, never an empty list.
+  Future<List<String>> memberCategories() async {
+    final d = (await ApiService().getMemberCategories()).data;
+    return EventLookups._values(_map(d)['categories']);
+  }
+
   /// A hint for showing the controls; event-reminder still enforces.
   Future<bool> canManage() async {
     final d = (await ApiService().getEventAccess()).data;
@@ -251,24 +259,36 @@ class AttendanceSettings {
   final String sexFilter;
   final String? picMemberId;
 
-  AttendanceSettings copyWith({bool? trackAttendance, String? sexFilter}) =>
+  AttendanceSettings copyWith({
+    bool? trackAttendance,
+    String? sexFilter,
+    List<String>? attendeeCategories,
+  }) =>
       AttendanceSettings(
         trackAttendance: trackAttendance ?? this.trackAttendance,
-        attendeeCategories: attendeeCategories,
+        attendeeCategories: attendeeCategories ?? this.attendeeCategories,
         sexFilter: sexFilter ?? this.sexFilter,
         picMemberId: picMemberId,
       );
 
   /// What the app adds to the event body: only the settings it edits that
-  /// differ from [before]. A key left out keeps its stored value, so
-  /// categories and the PIC are never sent. The sex filter only counts while
-  /// attendance is on; `null` means everyone.
+  /// differ from [before]. A key left out keeps its stored value, so the PIC
+  /// is never sent. The sex filter and the categories only count while
+  /// attendance is on; `null` means everyone, and an empty category list
+  /// means every category. The categories go as the whole list: the server
+  /// replaces it.
   Map<String, dynamic> bodyChanges(AttendanceSettings before) => {
         if (trackAttendance != before.trackAttendance)
           'track_attendance': trackAttendance,
         if (trackAttendance && sexFilter != before.sexFilter)
           'sex_filter': sexFilter.isEmpty ? null : sexFilter,
+        if (trackAttendance &&
+            !_sameSet(attendeeCategories, before.attendeeCategories))
+          'attendee_categories': attendeeCategories,
       };
+
+  static bool _sameSet(List<String> a, List<String> b) =>
+      a.toSet().length == b.toSet().length && a.toSet().containsAll(b);
 }
 
 final eventRepo = EventRepository();

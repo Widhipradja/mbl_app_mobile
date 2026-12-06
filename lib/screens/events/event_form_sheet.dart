@@ -13,6 +13,9 @@ const _levels = ['', 'Kelompok', 'Desa', 'Daerah', 'Pusat'];
 const _maxMaterials = 50;
 const _maxMaterialText = 255;
 
+/// event-reminder's limit on the categories of one event.
+const _maxAttendeeCategories = 20;
+
 /// Opens the add/edit form as a full-height sheet. Resolves `true` after a
 /// saved change, `false` when the account turned out not to be allowed to
 /// write, and `null` when closed without saving.
@@ -108,10 +111,18 @@ class _EventFormSheetState extends State<EventFormSheet> {
   AttendanceSettings? _attendanceBefore = const AttendanceSettings();
   AttendanceSettings _attendance = const AttendanceSettings();
 
+  /// Member categories the server offers; null until loaded or after a
+  /// failure ([_memberCategoriesError]). The section works without them: the
+  /// categories already on the event stay selectable.
+  List<String>? _memberCategories;
+  bool _memberCategoriesLoading = false;
+  String? _memberCategoriesError;
+
   @override
   void initState() {
     super.initState();
     _loadLookups();
+    _loadMemberCategories();
     if (_editing) _loadEvent();
   }
 
@@ -162,6 +173,25 @@ class _EventFormSheetState extends State<EventFormSheet> {
       setState(() => _loadError = eventError(e));
     } finally {
       if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  Future<void> _loadMemberCategories() async {
+    setState(() {
+      _memberCategoriesLoading = true;
+      _memberCategoriesError = null;
+    });
+    try {
+      final list = await _repo.memberCategories();
+      if (!mounted) return;
+      setState(() => _memberCategories = list);
+    } catch (e) {
+      // Only the category choice is affected; the event can still be saved.
+      debugPrint('Member categories error: $e');
+      if (!mounted) return;
+      setState(() => _memberCategoriesError = eventError(e));
+    } finally {
+      if (mounted) setState(() => _memberCategoriesLoading = false);
     }
   }
 
@@ -793,9 +823,96 @@ class _EventFormSheetState extends State<EventFormSheet> {
     ('F', 'Perempuan')
   ];
 
-  /// Kehadiran: whether attendance is taken and who is expected. Categories
-  /// and the PIC are set on the web for now; shown here, never sent. Hidden
-  /// when the server did not send the settings, because they are then unknown.
+  /// The categories to choose from: the server's list, plus any already on
+  /// the event that it lacks, so editing never drops one set elsewhere.
+  List<String> get _categoryChoices {
+    final list = [...?_memberCategories];
+    for (final c in _attendance.attendeeCategories) {
+      if (!list.contains(c)) list.add(c);
+    }
+    return list;
+  }
+
+  void _toggleMemberCategory(String c, bool on) {
+    final options = _categoryChoices;
+    final picked = {..._attendance.attendeeCategories};
+    on ? picked.add(c) : picked.remove(c);
+    setState(() => _attendance = _attendance.copyWith(
+            // Server order, so the same choice always sends the same list.
+            attendeeCategories: [
+              for (final o in options)
+                if (picked.contains(o)) o
+            ]));
+  }
+
+  Widget _categoryChips() {
+    const note = TextStyle(fontSize: 13, height: 1.4, color: Ev.textSubtle);
+    final choices = _categoryChoices;
+    final picked = _attendance.attendeeCategories;
+    final full = picked.length >= _maxAttendeeCategories;
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      if (_memberCategoriesLoading && choices.isEmpty)
+        const Text('Memuat kategori...', style: note),
+      if (choices.isNotEmpty)
+        Wrap(spacing: 8, runSpacing: 8, children: [
+          for (final c in choices)
+            FilterChip(
+              label: Text(c),
+              selected: picked.contains(c),
+              showCheckmark: true,
+              checkmarkColor: Ev.accentText,
+              selectedColor: Ev.accentSoft,
+              backgroundColor: Ev.surface,
+              side: BorderSide(
+                  color: picked.contains(c) ? Ev.accent : Ev.borderStrong),
+              labelStyle: TextStyle(
+                  fontSize: 14,
+                  fontWeight:
+                      picked.contains(c) ? FontWeight.w700 : FontWeight.w500,
+                  color: picked.contains(c) ? Ev.accentText : Ev.textMuted),
+              // At the limit only unselecting is possible.
+              onSelected: _saving || (full && !picked.contains(c))
+                  ? null
+                  : (v) => _toggleMemberCategory(c, v),
+            ),
+        ]),
+      if (full)
+        const Padding(
+          padding: EdgeInsets.only(top: 6),
+          child:
+              Text('Maksimal $_maxAttendeeCategories kategori.', style: note),
+        ),
+      if (_memberCategoriesError != null)
+        Container(
+          margin: const EdgeInsets.only(top: 8),
+          padding: const EdgeInsets.all(12),
+          decoration: BoxDecoration(
+            color: Ev.dangerSoft,
+            borderRadius: BorderRadius.circular(Ev.r8),
+            border: Border.all(color: Ev.dangerBorder),
+          ),
+          child: Row(children: [
+            const Expanded(
+              child: Text(
+                  'Daftar kategori belum bisa dimuat. Kegiatan tetap bisa '
+                  'disimpan; kategori yang sudah dipilih tidak berubah.',
+                  style: TextStyle(
+                      fontSize: 14, height: 1.4, color: Ev.dangerText)),
+            ),
+            TextButton(
+              onPressed: _saving ? null : _loadMemberCategories,
+              style: TextButton.styleFrom(foregroundColor: Ev.dangerText),
+              child: const Text('Coba lagi'),
+            ),
+          ]),
+        ),
+    ]);
+  }
+
+  /// Kehadiran: whether attendance is taken and who is expected, by sex and
+  /// member category. The PIC is set on the web for now: shown here, never
+  /// sent. Hidden when the server did not send the settings, because they
+  /// are then unknown.
   List<Widget> _attendanceSection() {
     final before = _attendanceBefore;
     if (before == null) return const [];
@@ -836,16 +953,17 @@ class _EventFormSheetState extends State<EventFormSheet> {
           _segmented<String>(a.sexFilter, sexOptions,
               (v) => setState(() => _attendance = a.copyWith(sexFilter: v))),
         ),
-        const SizedBox(height: 12),
-        if (a.attendeeCategories.isNotEmpty)
-          Text('Kategori anggota: ${a.attendeeCategories.join(', ')}',
-              style: const TextStyle(fontSize: 14, color: Ev.textMuted)),
-        if (a.picMemberId != null)
+        const SizedBox(height: 16),
+        _labeled('Kategori anggota', _categoryChips()),
+        const SizedBox(height: 4),
+        const Text('Tanpa pilihan berarti semua kategori.', style: note),
+        if (a.picMemberId != null) ...[
+          const SizedBox(height: 12),
           const Text('PIC sudah ditentukan.',
               style: TextStyle(fontSize: 14, color: Ev.textMuted)),
+        ],
         const SizedBox(height: 4),
-        const Text('Kategori anggota dan PIC saat ini diatur lewat web.',
-            style: note),
+        const Text('PIC saat ini diatur lewat web.', style: note),
       ],
       // The roster is built when "Sinkronkan anggota" runs, not on save.
       if (_editing &&

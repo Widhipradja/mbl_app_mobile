@@ -185,6 +185,12 @@ class ApiService {
     return await _dio.get('/api/m/v1/events/lookups');
   }
 
+  /// Member categories for who an event expects: `{categories:[{value,order}]}`.
+  /// Endpoint: `GET /api/m/v1/events/member-categories`
+  Future<Response> getMemberCategories() async {
+    return await _dio.get('/api/m/v1/events/member-categories');
+  }
+
   /// Endpoint: `GET /api/m/v1/events/:id` → `{event}`
   Future<Response> getMobileEvent(String id) async {
     return await _dio.get('/api/m/v1/events/$id');
