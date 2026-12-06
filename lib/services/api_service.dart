@@ -144,8 +144,8 @@ class ApiService {
   /// Ringkasan: Saldo Kas, Keanggotaan, Shodaqoh Bulanan and Jimpitan of
   /// `month` (`YYYY-MM`), each section `{data}` or `{error}`.
   /// Endpoint: `GET /api/m/v1/dashboard?month=YYYY-MM`
-  Future<Response> getMobileDashboard(String month) => _dio
-      .get('/api/m/v1/dashboard', queryParameters: {'month': month});
+  Future<Response> getMobileDashboard(String month) =>
+      _dio.get('/api/m/v1/dashboard', queryParameters: {'month': month});
 
   /// One call for the home cards: next event, jimpitan, fundraising and
   /// shodaqoh. Each section is `{data}` or `{error}` and fails on its own.
@@ -206,20 +206,6 @@ class ApiService {
     return await _dio.delete('/api/m/v1/events/$id');
   }
 
-  /// Endpoint: `GET /api/m/v1/events/:id/attendance-settings` → `{settings}`
-  Future<Response> getEventAttendanceSettings(String id) async {
-    return await _dio.get('/api/m/v1/events/$id/attendance-settings');
-  }
-
-  /// [changes] holds any of `track_attendance`, `attendee_categories`,
-  /// `sex_filter`, `pic_member_id`; the rest of the event is kept.
-  /// Endpoint: `PUT /api/m/v1/events/:id/attendance-settings` → `{settings}`
-  Future<Response> updateEventAttendanceSettings(
-      String id, Map<String, dynamic> changes) async {
-    return await _dio.put('/api/m/v1/events/$id/attendance-settings',
-        data: changes);
-  }
-
   /// Roster of one event: `{event, rows, tally}`.
   /// Endpoint: `GET /api/m/v1/events/:id/attendance`
   Future<Response> getEventAttendance(String id) async {
@@ -250,8 +236,8 @@ class ApiService {
 
   /// Endpoint: `GET /api/m/v1/attendance/monthly?month=YYYY-MM`
   Future<Response> getAttendanceMonthly(String month) async {
-    return await _dio.get('/api/m/v1/attendance/monthly',
-        queryParameters: {'month': month});
+    return await _dio
+        .get('/api/m/v1/attendance/monthly', queryParameters: {'month': month});
   }
 
   /// Endpoint: `GET /api/m/v1/jimpitan?month=YYYY-MM`
@@ -359,17 +345,16 @@ class ApiService {
 
   /// `month` is `YYYY-MM`; empty means the current month.
   /// `period_start_day` (1-28) and the period running today.
-  Future<Response> getBudgetSettings() =>
-      _dio.get('/api/m/v1/budget/settings');
+  Future<Response> getBudgetSettings() => _dio.get('/api/m/v1/budget/settings');
 
   /// Body: a JSON integer 1-28 (a string or 25.0 is refused). Answers the
   /// same as [getBudgetSettings]; applies to every period, past ones too.
-  Future<Response> putBudgetSettings(int periodStartDay) => _dio.put(
-      '/api/m/v1/budget/settings',
-      data: {'period_start_day': periodStartDay});
+  Future<Response> putBudgetSettings(int periodStartDay) =>
+      _dio.put('/api/m/v1/budget/settings',
+          data: {'period_start_day': periodStartDay});
 
-  Future<Response> getBudgetSummary(String month) => _dio
-      .get('/api/m/v1/budget/summary', queryParameters: {'month': month});
+  Future<Response> getBudgetSummary(String month) =>
+      _dio.get('/api/m/v1/budget/summary', queryParameters: {'month': month});
 
   Future<Response> getBudgetTransactions(
           {String? from, String? to, String? categoryId, int limit = 200}) =>
@@ -391,9 +376,9 @@ class ApiService {
   Future<Response> deleteBudgetTransaction(String id) =>
       _dio.delete('/api/m/v1/budget/transactions/$id');
 
-  Future<Response> getBudgetCategories() => _dio.get(
-      '/api/m/v1/budget/categories',
-      queryParameters: {'include_inactive': true});
+  Future<Response> getBudgetCategories() =>
+      _dio.get('/api/m/v1/budget/categories',
+          queryParameters: {'include_inactive': true});
 
   Future<Response> createBudgetCategory(String name, String type) => _dio
       .post('/api/m/v1/budget/categories', data: {'name': name, 'type': type});
@@ -406,8 +391,8 @@ class ApiService {
   Future<Response> deleteBudgetCategory(String id) =>
       _dio.delete('/api/m/v1/budget/categories/$id');
 
-  Future<Response> getBudgetLimits(String month) => _dio
-      .get('/api/m/v1/budget/limits', queryParameters: {'month': month});
+  Future<Response> getBudgetLimits(String month) =>
+      _dio.get('/api/m/v1/budget/limits', queryParameters: {'month': month});
 
   /// Field `audio` (m4a/wav, at most 10 MiB). 200 answers the transaction
   /// already created; 422 carries the transcript, the amount read and the
@@ -437,16 +422,15 @@ class ApiService {
   // Lists come back as bare arrays; amounts are decimal strings.
 
   /// Opening/closing balance and in/outflow of `YYYY-MM`.
-  Future<Response> getFinanceBalances(String month) => _dio
-      .get('/api/m/v1/finance/balances', queryParameters: {'month': month});
+  Future<Response> getFinanceBalances(String month) =>
+      _dio.get('/api/m/v1/finance/balances', queryParameters: {'month': month});
 
-  Future<Response> getFinanceTransactions(String month) => _dio.get(
-      '/api/m/v1/finance/transactions',
-      queryParameters: {'month': month});
+  Future<Response> getFinanceTransactions(String month) => _dio
+      .get('/api/m/v1/finance/transactions', queryParameters: {'month': month});
 
-  Future<Response> getFinanceBookkeeping(String month) => _dio.get(
-      '/api/m/v1/finance/daily-bookkeeping',
-      queryParameters: {'month': month});
+  Future<Response> getFinanceBookkeeping(String month) =>
+      _dio.get('/api/m/v1/finance/daily-bookkeeping',
+          queryParameters: {'month': month});
 
   Future<Response> getFinancePending() =>
       _dio.get('/api/m/v1/finance/submissions/pending');

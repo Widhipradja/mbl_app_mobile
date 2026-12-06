@@ -1,15 +1,7 @@
 import 'package:baraka_funds/screens/events/event_data.dart';
 import 'package:baraka_funds/screens/events/event_form_sheet.dart';
-import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-
-DioException _fail(int status, [Map<String, dynamic> body = const {}]) {
-  final req = RequestOptions(path: '/api/m/v1/events/ev1/attendance-settings');
-  return DioException(
-      requestOptions: req,
-      response: Response(requestOptions: req, statusCode: status, data: body));
-}
 
 Map<String, dynamic> _event({String kind = 'event'}) => {
       'id': 'ev1',
@@ -22,19 +14,30 @@ Map<String, dynamic> _event({String kind = 'event'}) => {
     };
 
 class _Repo extends EventRepository {
-  _Repo({this.settings = const {}, this.settingsLoadError});
+  _Repo({Map<String, dynamic>? settings, this.withSettings = true})
+      : settings = settings ?? const {};
 
+  /// The four settings the read answers with.
   final Map<String, dynamic> settings;
-  final Object? settingsLoadError;
-  Object? settingsSaveError;
-  String createdId = 'new1';
+
+  /// False: an older gateway whose read carries no settings.
+  final bool withSettings;
   final calls = <String>[];
-  final settingsSaves = <(String, Map<String, dynamic>)>[];
+  final bodies = <Map<String, dynamic>>[];
 
   @override
   Future<MobileEvent> get(String id) async {
     calls.add('get');
-    return MobileEvent.fromJson(_event());
+    return MobileEvent.fromJson({
+      ..._event(),
+      if (withSettings) ...{
+        'track_attendance': false,
+        'attendee_categories': <String>[],
+        'sex_filter': null,
+        'pic_member_id': null,
+        ...settings,
+      },
+    });
   }
 
   @override
@@ -49,29 +52,15 @@ class _Repo extends EventRepository {
   @override
   Future<MobileEvent> create(Map<String, dynamic> body) async {
     calls.add('create');
-    return MobileEvent.fromJson({...body, 'id': createdId});
+    bodies.add(body);
+    return MobileEvent.fromJson({...body, 'id': 'new1'});
   }
 
   @override
   Future<MobileEvent> update(String id, Map<String, dynamic> body) async {
     calls.add('update');
+    bodies.add(body);
     return MobileEvent.fromJson({...body, 'id': id});
-  }
-
-  @override
-  Future<AttendanceSettings> attendanceSettings(String id) async {
-    calls.add('settings');
-    if (settingsLoadError != null) throw settingsLoadError!;
-    return AttendanceSettings.fromJson(settings);
-  }
-
-  @override
-  Future<AttendanceSettings> saveAttendanceSettings(
-      String id, Map<String, dynamic> changes) async {
-    calls.add('saveSettings');
-    settingsSaves.add((id, changes));
-    if (settingsSaveError != null) throw settingsSaveError!;
-    return AttendanceSettings.fromJson({...settings, ...changes});
   }
 }
 
@@ -127,25 +116,46 @@ void main() {
       expect(a.attendeeCategories, ['DEWASA']);
       expect(a.sexFilter, 'F');
       expect(a.picMemberId, isNull);
-      final none = AttendanceSettings.fromJson({});
+      final none = AttendanceSettings.fromJson({'sex_filter': null});
       expect(none.trackAttendance, isFalse);
       expect(none.sexFilter, '');
     });
 
-    test('changesFrom sends only what the app edits and what changed', () {
+    test('an event carries settings only when the read answered with them', () {
+      expect(MobileEvent.fromJson(_event()).settings, isNull);
+      final e = MobileEvent.fromJson({
+        ..._event(),
+        'track_attendance': true,
+        'sex_filter': 'M',
+        'pic_member_id': 'p-1',
+      });
+      expect(e.settings!.trackAttendance, isTrue);
+      expect(e.settings!.sexFilter, 'M');
+      expect(e.settings!.picMemberId, 'p-1');
+    });
+
+    test('bodyChanges sends only what the app edits and what changed', () {
       const before = AttendanceSettings(
           trackAttendance: true,
           attendeeCategories: ['DEWASA'],
+          sexFilter: 'F',
           picMemberId: 'p');
-      expect(before.changesFrom(before), isEmpty);
-      expect(before.copyWith(sexFilter: 'M').changesFrom(before),
+      expect(before.bodyChanges(before), isEmpty);
+      // Everyone is `null`, which clears the stored value.
+      expect(before.copyWith(sexFilter: '').bodyChanges(before),
+          {'sex_filter': null});
+      expect(before.copyWith(sexFilter: 'M').bodyChanges(before),
           {'sex_filter': 'M'});
-      expect(before.copyWith(trackAttendance: false).changesFrom(before),
+      // Off: false is sent, and the sex filter is left as stored.
+      expect(
+          before
+              .copyWith(trackAttendance: false, sexFilter: 'M')
+              .bodyChanges(before),
           {'track_attendance': false});
     });
   });
 
-  testWidgets('editing: turning tracking on saves the event, then the settings',
+  testWidgets('editing: turning tracking on is one request with the settings',
       (t) async {
     final repo = _Repo();
     final results = await _open(t, repo);
@@ -158,19 +168,51 @@ void main() {
     await t.pumpAndSettle();
     expect(find.textContaining('Sinkronkan anggota'), findsOneWidget);
     await _save(t);
-    expect(repo.calls, ['get', 'settings', 'update', 'saveSettings']);
-    expect(repo.settingsSaves.single.$1, 'ev1');
-    expect(repo.settingsSaves.single.$2,
-        {'track_attendance': true, 'sex_filter': 'F'});
+    expect(repo.calls, ['get', 'update']); // no second call
+    expect(repo.bodies.single['track_attendance'], true);
+    expect(repo.bodies.single['sex_filter'], 'F');
+    expect(repo.bodies.single['title'], 'Pengajian Kelompok');
     expect(results, [true]);
   });
 
-  testWidgets('editing without touching the settings sends none', (t) async {
+  testWidgets('editing without touching the settings sends none of the keys',
+      (t) async {
     final repo = _Repo(settings: {'track_attendance': true, 'sex_filter': 'M'});
     await _open(t, repo);
     await _save(t);
-    expect(repo.calls.contains('update'), isTrue);
-    expect(repo.settingsSaves, isEmpty);
+    final body = repo.bodies.single;
+    for (final k in [
+      'track_attendance',
+      'attendee_categories',
+      'sex_filter',
+      'pic_member_id'
+    ]) {
+      expect(body.containsKey(k), isFalse,
+          reason: '$k must keep its stored value');
+    }
+  });
+
+  testWidgets('turning tracking off sends false and leaves the filter alone',
+      (t) async {
+    final repo = _Repo(settings: {'track_attendance': true, 'sex_filter': 'M'});
+    await _open(t, repo);
+    await _scrollTo(t, find.text('Catat kehadiran'));
+    await t.tap(find.text('Catat kehadiran'));
+    await t.pumpAndSettle();
+    await _save(t);
+    expect(repo.bodies.single['track_attendance'], false);
+    expect(repo.bodies.single.containsKey('sex_filter'), isFalse);
+  });
+
+  testWidgets('choosing Semua clears a stored sex filter with null', (t) async {
+    final repo = _Repo(settings: {'track_attendance': true, 'sex_filter': 'M'});
+    await _open(t, repo);
+    await _scrollTo(t, find.text('Semua'));
+    await t.tap(find.text('Semua'));
+    await t.pumpAndSettle();
+    await _save(t);
+    expect(repo.bodies.single.containsKey('sex_filter'), isTrue);
+    expect(repo.bodies.single['sex_filter'], isNull);
   });
 
   testWidgets('categories and PIC from the web are shown and never sent',
@@ -186,39 +228,23 @@ void main() {
     await t.tap(find.text('Laki-laki'));
     await t.pumpAndSettle();
     await _save(t);
-    expect(repo.settingsSaves.single.$2, {'sex_filter': 'M'});
+    expect(repo.bodies.single['sex_filter'], 'M');
+    expect(repo.bodies.single.containsKey('attendee_categories'), isFalse);
+    expect(repo.bodies.single.containsKey('pic_member_id'), isFalse);
   });
 
-  testWidgets(
-      'settings that cannot be read: the event still saves, settings untouched',
+  testWidgets('a gateway that does not send the settings hides the section',
       (t) async {
-    final repo = _Repo(settingsLoadError: _fail(404, {'error': 'x'}));
-    final results = await _open(t, repo);
-    await _scrollTo(t, find.textContaining('belum tersedia di server'));
-    expect(find.text('Catat kehadiran'), findsNothing);
+    final repo = _Repo(withSettings: false);
+    await _open(t, repo);
+    await t.scrollUntilVisible(find.text('Tambah materi'), 300,
+        scrollable: find.byType(Scrollable).first);
+    expect(find.text('Kehadiran'), findsNothing);
     await _save(t);
-    expect(repo.calls, ['get', 'settings', 'update']);
-    expect(
-        results, [true]); // a settings 404 does not close the form as "deleted"
+    expect(repo.bodies.single.containsKey('track_attendance'), isFalse);
   });
 
-  testWidgets(
-      'a failed settings save is reported; the event is saved and the form closes',
-      (t) async {
-    final repo = _Repo()..settingsSaveError = _fail(502);
-    final results = await _open(t, repo);
-    await _scrollTo(t, find.text('Catat kehadiran'));
-    await t.tap(find.text('Catat kehadiran'));
-    await t.pumpAndSettle();
-    await _save(t);
-    expect(results, [true]);
-    expect(
-        find.textContaining(
-            'Kegiatan tersimpan, tetapi pengaturan kehadiran belum'),
-        findsOneWidget);
-  });
-
-  testWidgets('adding: settings go to the new event\'s id after it is created',
+  testWidgets('adding with tracking on sends the settings in the create body',
       (t) async {
     final repo = _Repo();
     final results = await _open(t, repo, edit: false);
@@ -227,40 +253,31 @@ void main() {
     await t.tap(find.text('Catat kehadiran'));
     await t.pumpAndSettle();
     await _save(t);
-    expect(repo.calls, ['create', 'saveSettings']);
-    expect(repo.settingsSaves.single.$1, 'new1');
-    expect(repo.settingsSaves.single.$2, {'track_attendance': true});
+    expect(repo.calls, ['create']);
+    expect(repo.bodies.single['track_attendance'], true);
+    expect(repo.bodies.single.containsKey('sex_filter'), isFalse);
     expect(results, [true]);
   });
 
-  testWidgets('a server without the settings route says so, not "event gone"',
-      (t) async {
-    final repo = _Repo()..settingsSaveError = _fail(404, {'error': 'x'});
-    final results = await _open(t, repo, edit: false);
-    await t.enterText(find.byType(TextFormField).first, 'Rapat pengurus');
-    await _scrollTo(t, find.text('Catat kehadiran'));
-    await t.tap(find.text('Catat kehadiran'));
-    await t.pumpAndSettle();
-    await _save(t);
-    expect(results, [true]);
-    expect(find.textContaining('belum tersedia di server'), findsOneWidget);
-    expect(find.textContaining('sudah tidak ada'), findsNothing);
-  });
-
-  testWidgets('adding without tracking makes no settings call', (t) async {
+  testWidgets('adding without tracking leaves the settings out', (t) async {
     final repo = _Repo();
     await _open(t, repo, edit: false);
     await t.enterText(find.byType(TextFormField).first, 'Rapat pengurus');
     await _save(t);
     expect(repo.calls, ['create']);
+    expect(repo.bodies.single.containsKey('track_attendance'), isFalse);
   });
 
-  testWidgets('an announcement has no Kehadiran section', (t) async {
+  testWidgets('an announcement has no Kehadiran section and sends no settings',
+      (t) async {
     final repo = _Repo();
     await _open(t, repo, edit: false);
     await t.tap(find.text('Pengumuman'));
     await t.pumpAndSettle();
     expect(find.text('Kehadiran'), findsNothing);
     expect(find.text('Catat kehadiran'), findsNothing);
+    await t.enterText(find.byType(TextFormField).first, 'Tenggat laporan');
+    await _save(t);
+    expect(repo.bodies.single.containsKey('track_attendance'), isFalse);
   });
 }

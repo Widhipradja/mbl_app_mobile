@@ -57,6 +57,7 @@ class MobileEvent {
     this.status = 'Scheduled',
     this.materials = const [],
     this.trackAttendance,
+    this.settings,
   });
 
   factory MobileEvent.fromJson(Map<String, dynamic> j) {
@@ -83,6 +84,9 @@ class MobileEvent {
       trackAttendance: j.containsKey('track_attendance')
           ? j['track_attendance'] == true
           : null,
+      settings: j.containsKey('track_attendance')
+          ? AttendanceSettings.fromJson(j)
+          : null,
     );
   }
 
@@ -91,6 +95,10 @@ class MobileEvent {
   /// `null` when the answer did not carry the flag (the list does not):
   /// unknown, not "no".
   final bool? trackAttendance;
+
+  /// The four attendance settings; only `GET events/:id` carries them, so
+  /// `null` means unknown (the list, and answers of older gateways).
+  final AttendanceSettings? settings;
 
   /// `YYYY-MM-DD`; [endDate] is empty for a single day.
   final String startDate, endDate;
@@ -209,18 +217,6 @@ class EventRepository {
       _one((await ApiService().updateMobileEvent(id, body)).data);
 
   Future<void> delete(String id) => ApiService().deleteMobileEvent(id);
-
-  Future<AttendanceSettings> attendanceSettings(String id) async =>
-      AttendanceSettings.fromJson(_map(
-          _map((await ApiService().getEventAttendanceSettings(id)).data)[
-              'settings']));
-
-  /// Sends only [changes] (see [AttendanceSettings.changesFrom]).
-  Future<AttendanceSettings> saveAttendanceSettings(
-          String id, Map<String, dynamic> changes) async =>
-      AttendanceSettings.fromJson(_map(_map(
-          (await ApiService().updateEventAttendanceSettings(id, changes))
-              .data)['settings']));
 }
 
 /// Who an event expects: whether attendance is taken, and the filters the
@@ -263,12 +259,15 @@ class AttendanceSettings {
         picMemberId: picMemberId,
       );
 
-  /// The fields the app edits that differ from [before]; empty when nothing
-  /// changed.
-  Map<String, dynamic> changesFrom(AttendanceSettings before) => {
+  /// What the app adds to the event body: only the settings it edits that
+  /// differ from [before]. A key left out keeps its stored value, so
+  /// categories and the PIC are never sent. The sex filter only counts while
+  /// attendance is on; `null` means everyone.
+  Map<String, dynamic> bodyChanges(AttendanceSettings before) => {
         if (trackAttendance != before.trackAttendance)
           'track_attendance': trackAttendance,
-        if (sexFilter != before.sexFilter) 'sex_filter': sexFilter,
+        if (trackAttendance && sexFilter != before.sexFilter)
+          'sex_filter': sexFilter.isEmpty ? null : sexFilter,
       };
 }
 
