@@ -56,10 +56,13 @@ class _MaterialRow {
 /// Create (no [event]) or edit one. Pops `true` after a saved change, and
 /// `false` when the account turned out not to be allowed to write.
 class EventFormSheet extends StatefulWidget {
-  const EventFormSheet({super.key, this.event, this.initialDate});
+  const EventFormSheet({super.key, this.event, this.initialDate, this.repo});
 
   final MobileEvent? event;
   final DateTime? initialDate;
+
+  /// Where the event is read and saved (tests pass a fake).
+  final EventRepository? repo;
 
   @override
   State<EventFormSheet> createState() => _EventFormSheetState();
@@ -97,11 +100,26 @@ class _EventFormSheetState extends State<EventFormSheet> {
 
   bool get _editing => widget.event != null;
 
+  EventRepository get _repo => widget.repo ?? eventRepo;
+
+  /// Attendance settings as loaded (a new event starts with none) and as
+  /// edited. Null [_attendanceBefore] means they could not be read: the
+  /// event can still be saved, its settings are then left alone.
+  AttendanceSettings? _attendanceBefore;
+  AttendanceSettings _attendance = const AttendanceSettings();
+  bool _attendanceLoading = false;
+  String? _attendanceError;
+
   @override
   void initState() {
     super.initState();
     _loadLookups();
-    if (_editing) _loadEvent();
+    if (_editing) {
+      _loadEvent();
+      _loadAttendance();
+    } else {
+      _attendanceBefore = const AttendanceSettings();
+    }
   }
 
   /// Fills the form from [e].
@@ -133,7 +151,7 @@ class _EventFormSheetState extends State<EventFormSheet> {
       _loadError = null;
     });
     try {
-      final e = await eventRepo.get(widget.event!.id);
+      final e = await _repo.get(widget.event!.id);
       if (!mounted) return;
       setState(() => _apply(e));
     } catch (e) {
@@ -152,10 +170,34 @@ class _EventFormSheetState extends State<EventFormSheet> {
     }
   }
 
+  Future<void> _loadAttendance() async {
+    setState(() {
+      _attendanceLoading = true;
+      _attendanceError = null;
+    });
+    try {
+      final a = await _repo.attendanceSettings(widget.event!.id);
+      if (!mounted) return;
+      setState(() {
+        _attendanceBefore = a;
+        _attendance = a;
+      });
+    } catch (e) {
+      // Only this section is affected; the rest of the form still works.
+      debugPrint('Attendance settings load error: $e');
+      if (!mounted) return;
+      setState(() => _attendanceError = eventFailure(e) == EventFailure.notFound
+          ? 'Pengaturan kehadiran belum tersedia di server.'
+          : eventError(e));
+    } finally {
+      if (mounted) setState(() => _attendanceLoading = false);
+    }
+  }
+
   Future<void> _loadLookups() async {
     setState(() => _lookupsLoading = true);
     try {
-      final l = await eventRepo.lookups();
+      final l = await _repo.lookups();
       if (!mounted) return;
       setState(() {
         _lookups = l;
@@ -332,12 +374,19 @@ class _EventFormSheetState extends State<EventFormSheet> {
     });
     try {
       final body = _body();
+      final MobileEvent saved;
       if (_editing) {
-        await eventRepo.update(widget.event!.id, body);
+        saved = await _repo.update(widget.event!.id, body);
       } else {
-        await eventRepo.create(body);
+        saved = await _repo.create(body);
       }
-      if (mounted) Navigator.of(context).pop(true);
+      final settingsNote = await _saveAttendance(saved);
+      if (!mounted) return;
+      if (settingsNote != null) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(settingsNote)));
+      }
+      Navigator.of(context).pop(true);
     } catch (e) {
       debugPrint('Event save error: $e');
       if (!mounted) return;
@@ -366,6 +415,31 @@ class _EventFormSheetState extends State<EventFormSheet> {
           _loadLookups();
         }
       });
+    }
+  }
+
+  /// After the event itself is saved: sends the attendance settings that
+  /// changed. The event is saved either way, so a failure here is reported
+  /// (the returned text) and the form still closes.
+  Future<String?> _saveAttendance(MobileEvent saved) async {
+    final before = _attendanceBefore;
+    if (_announcement || before == null) return null;
+    final changes = _attendance.changesFrom(before);
+    if (changes.isEmpty) return null;
+    final id = _editing ? widget.event!.id : saved.id;
+    const lead = 'Kegiatan tersimpan, tetapi pengaturan kehadiran belum';
+    if (id.isEmpty) return '$lead. Buka kegiatan lalu ubah lagi.';
+    try {
+      await _repo.saveAttendanceSettings(id, changes);
+      return null;
+    } catch (e) {
+      debugPrint('Attendance settings save error: $e');
+      // The event was just saved, so a 404 here means the server does not
+      // offer the settings yet, not that the event is gone.
+      if (eventFailure(e) == EventFailure.notFound) {
+        return '$lead: belum tersedia di server.';
+      }
+      return '$lead: ${eventError(e)}';
     }
   }
 
@@ -686,9 +760,195 @@ class _EventFormSheetState extends State<EventFormSheet> {
               ),
           ],
           if (!_announcement) ..._materialSection(),
+          if (!_announcement) ..._attendanceSection(),
         ],
       ),
     );
+  }
+
+  /// Two or more choices side by side, one selected.
+  Widget _segmented<T>(
+      T selected, List<(T, String)> options, ValueChanged<T>? onSelect) {
+    Widget part((T, String) o) {
+      final on = selected == o.$1;
+      return Semantics(
+        button: true,
+        selected: on,
+        child: Material(
+          color: on ? Ev.accentSoft : Ev.surface,
+          child: InkWell(
+            onTap: _saving || onSelect == null ? null : () => onSelect(o.$1),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(minHeight: 40),
+              child: Center(
+                child: Padding(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 4, vertical: 8),
+                  child: Text(o.$2,
+                      textAlign: TextAlign.center,
+                      style: TextStyle(
+                          fontSize: 14,
+                          fontWeight: on ? FontWeight.w700 : FontWeight.w500,
+                          color: on ? Ev.accentText : Ev.textMuted)),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+
+    // Side by side while every label fits on one line; else one per row.
+    return LayoutBuilder(builder: (context, box) {
+      final scaler = MediaQuery.textScalerOf(context);
+      var widest = 0.0;
+      for (final o in options) {
+        final tp = TextPainter(
+          text: TextSpan(
+              text: o.$2,
+              style:
+                  const TextStyle(fontSize: 14, fontWeight: FontWeight.w700)),
+          textDirection: TextDirection.ltr,
+          textScaler: scaler,
+          maxLines: 1,
+        )..layout();
+        if (tp.width > widest) widest = tp.width;
+        tp.dispose();
+      }
+      final across = (widest + 16) * options.length <= box.maxWidth;
+      return Container(
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(Ev.r8),
+          border: Border.all(color: Ev.borderStrong),
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: across
+            ? IntrinsicHeight(
+                child: Row(children: [
+                  for (var i = 0; i < options.length; i++) ...[
+                    if (i > 0)
+                      const VerticalDivider(
+                          width: 1, thickness: 1, color: Ev.borderStrong),
+                    Expanded(child: part(options[i])),
+                  ],
+                ]),
+              )
+            : Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                for (var i = 0; i < options.length; i++) ...[
+                  if (i > 0)
+                    const Divider(
+                        height: 1, thickness: 1, color: Ev.borderStrong),
+                  part(options[i]),
+                ],
+              ]),
+      );
+    });
+  }
+
+  static const _sexOptions = [
+    ('', 'Semua'),
+    ('M', 'Laki-laki'),
+    ('F', 'Perempuan')
+  ];
+
+  /// Kehadiran: whether attendance is taken and who is expected. Categories
+  /// and the PIC are set on the web for now; shown here, never sent.
+  List<Widget> _attendanceSection() {
+    const note = TextStyle(fontSize: 13, height: 1.4, color: Ev.textSubtle);
+    final a = _attendance;
+    final before = _attendanceBefore;
+    final children = <Widget>[];
+    if (_attendanceLoading) {
+      children.add(const Padding(
+        padding: EdgeInsets.symmetric(vertical: 8),
+        child: Text('Memuat pengaturan kehadiran...', style: note),
+      ));
+    } else if (_attendanceError != null || before == null) {
+      children.add(Container(
+        padding: const EdgeInsets.all(12),
+        decoration: BoxDecoration(
+          color: Ev.dangerSoft,
+          borderRadius: BorderRadius.circular(Ev.r8),
+          border: Border.all(color: Ev.dangerBorder),
+        ),
+        child: Row(children: [
+          Expanded(
+            child: Text(
+                '${_attendanceError ?? 'Pengaturan kehadiran belum dimuat.'} '
+                'Kegiatan tetap bisa disimpan; pengaturan kehadirannya tidak '
+                'diubah.',
+                style: const TextStyle(
+                    fontSize: 14, height: 1.4, color: Ev.dangerText)),
+          ),
+          TextButton(
+            onPressed: _saving ? null : _loadAttendance,
+            style: TextButton.styleFrom(foregroundColor: Ev.dangerText),
+            child: const Text('Coba lagi'),
+          ),
+        ]),
+      ));
+    } else {
+      final sexOptions = [
+        ..._sexOptions,
+        // A value set elsewhere that the app does not know is kept and shown.
+        if (!_sexOptions.any((o) => o.$1 == a.sexFilter))
+          (a.sexFilter, a.sexFilter),
+      ];
+      children.addAll([
+        SwitchListTile(
+          value: a.trackAttendance,
+          contentPadding: EdgeInsets.zero,
+          activeColor: Ev.accent,
+          title: const Text('Catat kehadiran',
+              style: TextStyle(fontSize: 15, color: Ev.text)),
+          subtitle: const Text(
+              'Daftar hadir dibuat dari anggota yang sesuai pengaturan di bawah.',
+              style: note),
+          onChanged: _saving
+              ? null
+              : (v) =>
+                  setState(() => _attendance = a.copyWith(trackAttendance: v)),
+        ),
+        if (a.trackAttendance) ...[
+          const SizedBox(height: 8),
+          _labeled(
+            'Peserta',
+            _segmented<String>(a.sexFilter, sexOptions,
+                (v) => setState(() => _attendance = a.copyWith(sexFilter: v))),
+          ),
+          const SizedBox(height: 12),
+          if (a.attendeeCategories.isNotEmpty)
+            Text('Kategori anggota: ${a.attendeeCategories.join(', ')}',
+                style: const TextStyle(fontSize: 14, color: Ev.textMuted)),
+          if (a.picMemberId != null)
+            const Text('PIC sudah ditentukan.',
+                style: TextStyle(fontSize: 14, color: Ev.textMuted)),
+          const SizedBox(height: 4),
+          const Text('Kategori anggota dan PIC saat ini diatur lewat web.',
+              style: note),
+        ],
+        // The roster is built when "Sinkronkan anggota" runs, not on save.
+        if (_editing &&
+            a.trackAttendance &&
+            a.changesFrom(before).isNotEmpty) ...[
+          const SizedBox(height: 8),
+          const Text(
+              'Setelah disimpan, buka Daftar hadir lalu pakai "Sinkronkan '
+              'anggota" agar daftarnya mengikuti pengaturan ini.',
+              style: note),
+        ],
+      ]);
+    }
+    return [
+      const SizedBox(height: 24),
+      const Divider(height: 1, color: Ev.border),
+      const SizedBox(height: 16),
+      const Text('Kehadiran',
+          style: TextStyle(
+              fontSize: 16, fontWeight: FontWeight.w600, color: Ev.text)),
+      const SizedBox(height: 4),
+      ...children,
+    ];
   }
 
   /// [Kegiatan | Pengumuman], only when adding.

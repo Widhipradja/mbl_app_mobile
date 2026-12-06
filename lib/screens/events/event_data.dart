@@ -80,8 +80,9 @@ class MobileEvent {
               .map(EventMaterial.fromJson)
               .toList()
           : const [],
-      trackAttendance:
-          j.containsKey('track_attendance') ? j['track_attendance'] == true : null,
+      trackAttendance: j.containsKey('track_attendance')
+          ? j['track_attendance'] == true
+          : null,
     );
   }
 
@@ -171,7 +172,8 @@ class EventRepository {
 
   MobileEvent _one(dynamic d) {
     final m = _map(d);
-    return MobileEvent.fromJson(_map(m['event']).isNotEmpty ? _map(m['event']) : m);
+    return MobileEvent.fromJson(
+        _map(m['event']).isNotEmpty ? _map(m['event']) : m);
   }
 
   /// Events of [month], by start date then time.
@@ -207,6 +209,67 @@ class EventRepository {
       _one((await ApiService().updateMobileEvent(id, body)).data);
 
   Future<void> delete(String id) => ApiService().deleteMobileEvent(id);
+
+  Future<AttendanceSettings> attendanceSettings(String id) async =>
+      AttendanceSettings.fromJson(_map(
+          _map((await ApiService().getEventAttendanceSettings(id)).data)[
+              'settings']));
+
+  /// Sends only [changes] (see [AttendanceSettings.changesFrom]).
+  Future<AttendanceSettings> saveAttendanceSettings(
+          String id, Map<String, dynamic> changes) async =>
+      AttendanceSettings.fromJson(_map(_map(
+          (await ApiService().updateEventAttendanceSettings(id, changes))
+              .data)['settings']));
+}
+
+/// Who an event expects: whether attendance is taken, and the filters the
+/// roster is built from. Member categories and the PIC are still set on the
+/// web; the app shows them and never sends them, so they are kept.
+class AttendanceSettings {
+  const AttendanceSettings({
+    this.trackAttendance = false,
+    this.attendeeCategories = const [],
+    this.sexFilter = '',
+    this.picMemberId,
+  });
+
+  factory AttendanceSettings.fromJson(Map<String, dynamic> j) =>
+      AttendanceSettings(
+        trackAttendance: j['track_attendance'] == true,
+        attendeeCategories: [
+          for (final c in (j['attendee_categories'] is List
+              ? j['attendee_categories'] as List
+              : const []))
+            if (c is String && c.trim().isNotEmpty) c
+        ],
+        sexFilter: _s(j['sex_filter']),
+        picMemberId:
+            _s(j['pic_member_id']).isEmpty ? null : _s(j['pic_member_id']),
+      );
+
+  final bool trackAttendance;
+  final List<String> attendeeCategories;
+
+  /// `''` everyone, `'M'` men, `'F'` women.
+  final String sexFilter;
+  final String? picMemberId;
+
+  AttendanceSettings copyWith({bool? trackAttendance, String? sexFilter}) =>
+      AttendanceSettings(
+        trackAttendance: trackAttendance ?? this.trackAttendance,
+        attendeeCategories: attendeeCategories,
+        sexFilter: sexFilter ?? this.sexFilter,
+        picMemberId: picMemberId,
+      );
+
+  /// The fields the app edits that differ from [before]; empty when nothing
+  /// changed.
+  Map<String, dynamic> changesFrom(AttendanceSettings before) => {
+        if (trackAttendance != before.trackAttendance)
+          'track_attendance': trackAttendance,
+        if (sexFilter != before.sexFilter) 'sex_filter': sexFilter,
+      };
 }
 
 final eventRepo = EventRepository();
@@ -254,7 +317,9 @@ String eventError(Object e) {
     final reason = data is Map ? _s(data['error']) : '';
     switch (e.response?.statusCode) {
       case 400:
-        return reason.isNotEmpty ? reason : 'Data ditolak server. Periksa isian.';
+        return reason.isNotEmpty
+            ? reason
+            : 'Data ditolak server. Periksa isian.';
       case 401:
         return 'Sesi Anda berakhir. Silakan masuk lagi.';
       case 403:
@@ -273,7 +338,9 @@ String eventError(Object e) {
       case 413:
         return 'Isi kegiatan terlalu besar. Kurangi keterangan atau materi.';
       case 422:
-        return reason.isNotEmpty ? reason : 'Data ditolak server. Periksa isian.';
+        return reason.isNotEmpty
+            ? reason
+            : 'Data ditolak server. Periksa isian.';
       case 502:
       case 503:
       case 504:

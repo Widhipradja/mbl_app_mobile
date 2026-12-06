@@ -464,8 +464,8 @@ class _AttendanceRosterScreenState extends State<AttendanceRosterScreen> {
                   const SizedBox(height: 16),
                   const _Box(
                     child: Text(
-                        'Kegiatan ini tidak mencatat kehadiran. Pengaturan '
-                        'kehadiran saat ini diatur lewat web.',
+                        'Kegiatan ini tidak mencatat kehadiran. Nyalakan '
+                        '"Catat kehadiran" saat mengubah kegiatan.',
                         textAlign: TextAlign.center,
                         style: _boxText),
                   ),

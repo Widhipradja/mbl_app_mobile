@@ -206,6 +206,20 @@ class ApiService {
     return await _dio.delete('/api/m/v1/events/$id');
   }
 
+  /// Endpoint: `GET /api/m/v1/events/:id/attendance-settings` → `{settings}`
+  Future<Response> getEventAttendanceSettings(String id) async {
+    return await _dio.get('/api/m/v1/events/$id/attendance-settings');
+  }
+
+  /// [changes] holds any of `track_attendance`, `attendee_categories`,
+  /// `sex_filter`, `pic_member_id`; the rest of the event is kept.
+  /// Endpoint: `PUT /api/m/v1/events/:id/attendance-settings` → `{settings}`
+  Future<Response> updateEventAttendanceSettings(
+      String id, Map<String, dynamic> changes) async {
+    return await _dio.put('/api/m/v1/events/$id/attendance-settings',
+        data: changes);
+  }
+
   /// Roster of one event: `{event, rows, tally}`.
   /// Endpoint: `GET /api/m/v1/events/:id/attendance`
   Future<Response> getEventAttendance(String id) async {
